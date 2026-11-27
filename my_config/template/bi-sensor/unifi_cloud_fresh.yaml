@@ -1,0 +1,61 @@
+# ############################################################################
+# Свежесть push-данных от консолей UniFi (служба cloud-tunnel)
+#
+# Каждая консоль публикует состояние раз в минуту. Если публикации нет дольше
+# FRESH_SECONDS, бинарный сенсор переключается в off — из этого автоматизация
+# system_cloud_probe_stale делает тревогу.
+#
+# Ловит: обновление прошивки, после которого служба не поднялась; падение
+# службы; потерю связи с площадкой. Проверка не требует SSH.
+#
+# Порог 6 минут = 6 пропущенных публикаций; тревога ещё через 4 минуты
+# (см. automation/system/cloud_probe_stale.yaml), итого ~10 минут тишины.
+# ############################################################################
+
+  - trigger:
+      - trigger: time_pattern
+        minutes: "/1"
+    binary_sensor:
+      - name: UniFi Cloud Fresh Home
+        unique_id: unifi_cloud_fresh_home
+        availability: "{{ states('sensor.unifi_cloud_home') not in ['unknown','unavailable'] }}"
+        state: >-
+          {% set up = state_attr('sensor.unifi_cloud_home', 'updated') %}
+          {% if up %}
+            {{ (as_timestamp(now()) - as_timestamp(up, 0)) < 360 }}
+          {% else %}
+            false
+          {% endif %}
+
+      - name: UniFi Cloud Fresh Lena
+        unique_id: unifi_cloud_fresh_lena
+        availability: "{{ states('sensor.unifi_cloud_lena') not in ['unknown','unavailable'] }}"
+        state: >-
+          {% set up = state_attr('sensor.unifi_cloud_lena', 'updated') %}
+          {% if up %}
+            {{ (as_timestamp(now()) - as_timestamp(up, 0)) < 360 }}
+          {% else %}
+            false
+          {% endif %}
+
+      - name: UniFi Cloud Fresh Parents
+        unique_id: unifi_cloud_fresh_parents
+        availability: "{{ states('sensor.unifi_cloud_parents') not in ['unknown','unavailable'] }}"
+        state: >-
+          {% set up = state_attr('sensor.unifi_cloud_parents', 'updated') %}
+          {% if up %}
+            {{ (as_timestamp(now()) - as_timestamp(up, 0)) < 360 }}
+          {% else %}
+            false
+          {% endif %}
+
+      - name: UniFi Cloud Fresh Vova
+        unique_id: unifi_cloud_fresh_vova
+        availability: "{{ states('sensor.unifi_cloud_vova') not in ['unknown','unavailable'] }}"
+        state: >-
+          {% set up = state_attr('sensor.unifi_cloud_vova', 'updated') %}
+          {% if up %}
+            {{ (as_timestamp(now()) - as_timestamp(up, 0)) < 360 }}
+          {% else %}
+            false
+          {% endif %}

@@ -1,0 +1,109 @@
+- alias: system_cloud_probe_notify
+  id: system_cloud_probe_notify
+  initial_state: true
+  mode: queued
+  max: 10
+  max_exceeded: silent
+  triggers:
+    - trigger: state
+      entity_id:
+        - sensor.unifi_cloud_home
+        - sensor.unifi_cloud_lena
+        - sensor.unifi_cloud_parents
+        - sensor.unifi_cloud_vova
+      not_from:
+        - unknown
+        - unavailable
+      not_to:
+        - unknown
+        - unavailable
+      for: "00:02:00"
+  variables:
+    ping_map:
+      sensor.unifi_cloud_home: binary_sensor.site_home_alive
+      sensor.unifi_cloud_lena: binary_sensor.site_lena_alive
+      sensor.unifi_cloud_parents: binary_sensor.site_parents_alive
+      sensor.unifi_cloud_vova: binary_sensor.site_vova_alive
+    site_map:
+      sensor.unifi_cloud_home: дом
+      sensor.unifi_cloud_lena: Лена
+      sensor.unifi_cloud_parents: Родители
+      sensor.unifi_cloud_vova: Вова
+  conditions:
+    - condition: template
+      value_template: "{{ trigger.from_state.state != trigger.to_state.state }}"
+    - condition: template
+      value_template: >-
+        {{ trigger.from_state is not none
+           and trigger.from_state.state not in ['', 'unknown', 'unavailable'] }}
+    - condition: template
+      value_template: >-
+        {% set p = ping_map.get(trigger.entity_id) %}
+        {{ p is not none and is_state(p, 'on') }}
+  actions:
+    - action: notify.send_message
+      data:
+        entity_id: notify.telegram_dima
+        message: >-
+          {% set s = trigger.to_state.state %}
+          {% set a = trigger.to_state.attributes %}
+          Облако UniFi / {{ site_map.get(trigger.entity_id, trigger.entity_id) }}: {{ trigger.from_state.state }} → {{ s }}.
+          Маршрут: {{ a.get('mode', '?') }}, прямой путь: {{ a.get('dpi', '?') }}, сессия: {{ a.get('session', '?') }}.
+          {% if s == 'blocked' %}
+          Ни сессии, ни хендшейка: облако недоступно и переподключиться не сможет.
+          {% elif s == 'session-only' %}
+          Сессия ещё жива, но хендшейк с nca-iot-us-west-2.svc.ui.com не проходит:
+          после обрыва консоль в Site Manager не вернётся.
+          {% elif s == 'handshake-ok' %}
+          Сессии нет, но хендшейк проходит — ждём переподключения.
+          {% elif s == 'connected' %}
+          Облачная сессия установлена.
+          {% endif %}
+
+# #####################################################################################
+# SYSTEM - UniFi cloud: связь с площадкой
+# #####################################################################################
+- alias: system_cloud_probe_site_down
+  id: system_cloud_probe_site_down
+  initial_state: true
+  mode: queued
+  max: 10
+  max_exceeded: silent
+  triggers:
+    - trigger: state
+      entity_id:
+        - binary_sensor.site_home_alive
+        - binary_sensor.site_lena_alive
+        - binary_sensor.site_parents_alive
+        - binary_sensor.site_vova_alive
+      to: "off"
+      for: "00:10:00"
+      id: down
+    - trigger: state
+      entity_id:
+        - binary_sensor.site_home_alive
+        - binary_sensor.site_lena_alive
+        - binary_sensor.site_parents_alive
+        - binary_sensor.site_vova_alive
+      from: "off"
+      to: "on"
+      for: "00:02:00"
+      id: up
+  variables:
+    site_map:
+      binary_sensor.site_home_alive: дом
+      binary_sensor.site_lena_alive: Лена
+      binary_sensor.site_parents_alive: Родители
+      binary_sensor.site_vova_alive: Вова
+  actions:
+    - action: notify.send_message
+      data:
+        entity_id: notify.telegram_dima
+        message: >-
+          {% set site = site_map.get(trigger.entity_id, trigger.entity_id) %}
+          {% if trigger.id == 'down' %}
+          Нет связи с площадкой {{ site }} больше 10 минут.
+          Данные об облаке по ней не обновляются, ложных тревог не будет.
+          {% else %}
+          Связь с площадкой {{ site }} восстановлена.
+          {% endif %}

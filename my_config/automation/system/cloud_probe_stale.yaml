@@ -1,0 +1,46 @@
+- alias: system_cloud_probe_stale
+  id: system_cloud_probe_stale
+  initial_state: true
+  mode: queued
+  max: 10
+  max_exceeded: silent
+  triggers:
+    - trigger: state
+      entity_id:
+        - binary_sensor.unifi_cloud_fresh_home
+        - binary_sensor.unifi_cloud_fresh_lena
+        - binary_sensor.unifi_cloud_fresh_parents
+        - binary_sensor.unifi_cloud_fresh_vova
+      to: "off"
+      for: "00:04:00"
+      id: stale
+    - trigger: state
+      entity_id:
+        - binary_sensor.unifi_cloud_fresh_home
+        - binary_sensor.unifi_cloud_fresh_lena
+        - binary_sensor.unifi_cloud_fresh_parents
+        - binary_sensor.unifi_cloud_fresh_vova
+      from: "off"
+      to: "on"
+      for: "00:02:00"
+      id: fresh
+  variables:
+    site_map:
+      binary_sensor.unifi_cloud_fresh_home: дом
+      binary_sensor.unifi_cloud_fresh_lena: Лена
+      binary_sensor.unifi_cloud_fresh_parents: Родители
+      binary_sensor.unifi_cloud_fresh_vova: Вова
+  actions:
+    - action: notify.send_message
+      data:
+        entity_id: notify.telegram_dima
+        message: >-
+          {% set site = site_map.get(trigger.entity_id, trigger.entity_id) %}
+          {% if trigger.id == 'stale' %}
+          Консоль {{ site }} не публикует статус облака больше 10 минут.
+          Возможные причины: служба cloud-tunnel не поднялась (например, после
+          обновления прошивки), упала, или площадка недоступна.
+          Проверить на консоли: systemctl is-active cloud-tunnel, ip rule | grep 8883.
+          {% else %}
+          Консоль {{ site }} снова публикует статус облака.
+          {% endif %}
