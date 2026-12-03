@@ -53,46 +53,24 @@
           entity_id: input_select.tts_audio_mode
           state: Вопрос
         sequence:
-        - variables:
-            question_player: '{{ ''media_player.'' ~ states(''input_select.tts_audio_out'') | lower }}'
-            question_idle_sensor: '{{ ''sensor.'' ~ states(''input_select.tts_audio_out'') | lower ~ ''_alice_state''
-              }}'
-            question_saved_volume: '{{ state_attr(question_player, ''volume_level'') }}'
-        - condition: template
-          value_template: '{{ is_number(question_saved_volume) }}'
-        - action: media_player.volume_set
-          continue_on_error: true
+        - action: python_script.exec
           data:
-            entity_id: '{{ question_player }}'
-            volume_level: 0
-        - action: media_player.play_media
-          continue_on_error: true
-          data:
-            entity_id: '{{ question_player }}'
-            media_content_id: '{{ states(''input_text.text_to_tts'') }}'
-            media_content_type: question:tts_reply
-        - delay:
-            seconds: 1
-        - wait_template: '{{ is_state(question_idle_sensor, ''idle'') or not has_value(question_player) }}'
-          timeout: 00:02:00
-          continue_on_timeout: true
-        - action: media_player.play_media
-          continue_on_error: true
-          data:
-            entity_id: '{{ question_player }}'
-            media_content_type: command
-            media_content_id: Алиса, Стоп
-            extra:
-              volume_level: 0
-        - delay:
-            seconds: 3
-        - action: media_player.volume_set
-          continue_on_error: true
-          data:
-            entity_id: '{{ question_player }}'
-            volume_level: '{{ question_saved_volume | float }}'
-    description: В режиме вопроса громкость сохраняется локально; ожидание ограничено и возврат громкости выполняется
-      после таймаута.
+            file: python_scripts/alice_cloud_request.py
+            cache: false
+            entity_id: "{{ 'media_player.' ~ states('input_select.tts_audio_out') | lower }}"
+            text: "{{ states('input_text.text_to_tts') }}"
+            request_id: tts_reply
+          response_variable: alice_reply
+        - if:
+            - condition: template
+              value_template: >-
+                {{ alice_reply is not mapping
+                   or alice_reply.get('result') is not mapping
+                   or alice_reply.result.get('status') != 'SUCCESS' }}
+          then:
+            - stop: Алиса не вернула текстовый ответ
+              error: true
+    description: В режиме вопроса текстовый ответ Алисы появляется в строке Response.
 
   alice_question:
     alias: Question to Alice

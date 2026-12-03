@@ -194,11 +194,11 @@
                 - action: notify.send_message
                   data:
                     entity_id: notify.telegram_dima
-                    message: "\U0001f50b Внимание! Запущен UPS (1200)!"
+                    message: "\U0001f50b Внимание! Запущен UPS (1500)!"
                 - action: notify.mobile_app_iphone_16_pro_dima
                   data:
                     title: "Внимание!"
-                    message: "Запущен UPS (1200)"
+                    message: "Запущен UPS (1500)"
 
         - conditions:
             - condition: template
@@ -206,10 +206,12 @@
           sequence:
             - parallel:
                 - action: notify.send_message
+                  continue_on_error: true
                   data:
                     entity_id: notify.telegram_dima
-                    message: "\U0001f6a8 Внимание! Заряд батареи (1200) критический! Завершение работы через 10сек!"
+                    message: "\U0001f6a8 Внимание! Заряд батареи (1500) критический! Завершение работы через 10сек!"
                 - action: notify.mobile_app_iphone_16_pro_dima
+                  continue_on_error: true
                   data:
                     title: "Внимание!"
                     message: "UPS полностью разряжен! Завершаем работу через 10сек!"
@@ -219,9 +221,15 @@
                           name: "default"
                           critical: 1
                           volume: 1.0
-            - delay:
-                seconds: 10
-            - action: hassio.host_shutdown
+                - sequence:
+                    - delay:
+                        seconds: 10
+                    - condition: state
+                      entity_id: sensor.ippon_1500_status_data
+                      state:
+                        - "LB"
+                        - "FSD OB DISCHRG LB"
+                    - action: hassio.host_shutdown
 
         - conditions:
             - condition: template
@@ -233,9 +241,9 @@
               data:
                 entity_id: notify.telegram_dima
                 message: >-
-                  {{ '\U0001f50c Напряжение сети нормализовалось (AVR-буст снят), батарея (1200) не разряжалась.'
+                  {{ '\U0001f50c Напряжение сети нормализовалось (AVR-буст снят), батарея (1500) не разряжалась.'
                      if trigger.from_state.state == 'OL BOOST'
-                     else '\U0001f50b Питание восстановлено! Начинаем заряд батареи (1200)!' }}
+                     else '\U0001f50b Питание восстановлено! Начинаем заряд батареи (1500)!' }}
 
         - conditions:
             - condition: template
@@ -246,7 +254,7 @@
             - action: notify.send_message
               data:
                 entity_id: notify.telegram_dima
-                message: "\U0001f6a8 Внимание! Связь с UPS(1200) потеряна!"
+                message: "\U0001f6a8 Внимание! Связь с UPS(1500) потеряна!"
 
         - conditions:
             - condition: template
@@ -257,4 +265,4 @@
             - action: notify.send_message
               data:
                 entity_id: notify.telegram_dima
-                message: "\U0001f6a8 Внимание! Связь с UPS(1200) восстановлена!"
+                message: "\U0001f6a8 Внимание! Связь с UPS(1500) восстановлена!"

@@ -85,25 +85,51 @@
         - binary_sensor.site_lena_alive
         - binary_sensor.site_parents_alive
         - binary_sensor.site_vova_alive
-      from: "off"
       to: "on"
       for: "00:02:00"
       id: up
   variables:
     site_map:
-      binary_sensor.site_home_alive: дом
-      binary_sensor.site_lena_alive: Лена
-      binary_sensor.site_parents_alive: Родители
-      binary_sensor.site_vova_alive: Вова
+      binary_sensor.site_home_alive:
+        name: дом
+        outage_reported: input_boolean.site_home_outage_reported
+      binary_sensor.site_lena_alive:
+        name: Лена
+        outage_reported: input_boolean.site_lena_outage_reported
+      binary_sensor.site_parents_alive:
+        name: Родители
+        outage_reported: input_boolean.site_parents_outage_reported
+      binary_sensor.site_vova_alive:
+        name: Вова
+        outage_reported: input_boolean.site_vova_outage_reported
   actions:
+    - condition: trigger
+      id:
+        - down
+        - up
+    - variables:
+        site: "{{ site_map[trigger.entity_id].name }}"
+        outage_reported: "{{ site_map[trigger.entity_id].outage_reported }}"
+    - condition: template
+      value_template: "{{ trigger.id == 'down' or is_state(outage_reported, 'on') }}"
     - action: notify.send_message
       data:
         entity_id: notify.telegram_dima
         message: >-
-          {% set site = site_map.get(trigger.entity_id, trigger.entity_id) %}
           {% if trigger.id == 'down' %}
           Нет связи с площадкой {{ site }} больше 10 минут.
           Данные об облаке по ней не обновляются, ложных тревог не будет.
           {% else %}
           Связь с площадкой {{ site }} восстановлена.
           {% endif %}
+    - if:
+        - condition: trigger
+          id: down
+      then:
+        - action: input_boolean.turn_on
+          target:
+            entity_id: "{{ outage_reported }}"
+      else:
+        - action: input_boolean.turn_off
+          target:
+            entity_id: "{{ outage_reported }}"
