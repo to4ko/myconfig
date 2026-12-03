@@ -1,18 +1,25 @@
 #!/bin/bash
 
-cd /config
-echo "-----> cd done"
-git add .
-echo "-----> git add done"
-git status
-echo "-----> git status done"
-#echo -n "Enter the Description for the Change: "
-#read CHANGE_MSG
-VAL=`date '+%d.%m.%Y_%H:%M:%S'`
-git commit -m "${VAL}"
-echo "-----> git commit done"
-git push origin master
-echo "-----> git push done"
-echo "-----> all done"
+set -e
 
-exit
+cd /config
+git add .
+git status
+
+if git diff --cached --quiet; then
+    echo "Новых изменений для коммита нет"
+else
+    diff_status=$?
+    if [ "$diff_status" -ne 1 ]; then
+        exit "$diff_status"
+    fi
+    git commit -m "$(date '+%d.%m.%Y_%H:%M:%S')"
+fi
+
+if git push origin master; then
+    echo "Отправка на GitHub завершена"
+else
+    push_status=$?
+    echo "Ошибка отправки на GitHub (код $push_status)" >&2
+    exit "$push_status"
+fi
