@@ -1,0 +1,75 @@
+# #####################################################################################
+# SYSTEM - UniFi cloud: правило маршрута и таблица (после обновлений Network)
+#
+# Сенсоры binary_sensor.unifi_cloud_path_* (device_class=problem) включаются, если
+# консоль сообщает rule=problem (правило dport 8883 пропало или не совпадает с
+# ожидаемым) либо table=missing (таблица маршрутов исчезла после пересборки).
+#
+# Тревога через 5 минут, восстановление — отдельным сообщением.
+# #####################################################################################
+- alias: system_cloud_path_broken
+  id: system_cloud_path_broken
+  initial_state: true
+  mode: queued
+  triggers:
+    - trigger: state
+      entity_id:
+        - binary_sensor.unifi_cloud_path_home
+        - binary_sensor.unifi_cloud_path_lena
+        - binary_sensor.unifi_cloud_path_parents
+        - binary_sensor.unifi_cloud_path_vova
+      to: "on"
+      for: "00:05:00"
+  actions:
+    - action: notify.send_message
+      data:
+        entity_id: notify.telegram_dima
+        message: >-
+          {% set names = {
+               'binary_sensor.unifi_cloud_path_home': 'Дом',
+               'binary_sensor.unifi_cloud_path_lena': 'Лена',
+               'binary_sensor.unifi_cloud_path_parents': 'Родители',
+               'binary_sensor.unifi_cloud_path_vova': 'Вова' } %}
+          {% set s = {'home': 'sensor.unifi_cloud_home', 'lena': 'sensor.unifi_cloud_lena',
+                      'parents': 'sensor.unifi_cloud_parents', 'vova': 'sensor.unifi_cloud_vova'} %}
+          {% set key = trigger.entity_id.split('_')[-1] %}
+          {% set sensor = s.get(key) %}
+          Облако UniFi / {{ names.get(trigger.entity_id, trigger.entity_id) }}: сломан маршрут облака.
+          rule={{ state_attr(trigger.entity_id, 'rule') }}, table={{ state_attr(trigger.entity_id, 'table') }},
+          маршрут={{ state_attr(trigger.entity_id, 'route') }}, состояние={{ states(sensor) }}.
+          8883 может уходить мимо туннеля — проверь: ip rule show | grep 8883
+
+- alias: system_cloud_path_fixed
+  id: system_cloud_path_fixed
+  initial_state: true
+  mode: queued
+  triggers:
+    - trigger: state
+      entity_id:
+        - binary_sensor.unifi_cloud_path_home
+        - binary_sensor.unifi_cloud_path_lena
+        - binary_sensor.unifi_cloud_path_parents
+        - binary_sensor.unifi_cloud_path_vova
+      from: "on"
+      to: "off"
+  conditions:
+    # сообщать о восстановлении только если до этого была настоящая тревога,
+    # иначе одиночные блипы (UniFi на секунды сносит правило) дают ложные «восстановлено»
+    - condition: template
+      value_template: >-
+        {% set lt = state_attr('automation.system_cloud_path_broken', 'last_triggered') %}
+        {{ lt is not none and (as_timestamp(now()) - as_timestamp(lt, 0)) < 1800 }}
+  actions:
+    - action: notify.send_message
+      data:
+        entity_id: notify.telegram_dima
+        message: >-
+          {% set names = {
+               'binary_sensor.unifi_cloud_path_home': 'Дом',
+               'binary_sensor.unifi_cloud_path_lena': 'Лена',
+               'binary_sensor.unifi_cloud_path_parents': 'Родители',
+               'binary_sensor.unifi_cloud_path_vova': 'Вова' } %}
+          {% set key = trigger.entity_id.split('_')[-1] %}
+          {% set sensor = 'sensor.unifi_cloud_' ~ key %}
+          Облако UniFi / {{ names.get(trigger.entity_id, trigger.entity_id) }}: маршрут облака восстановлен.
+          маршрут={{ state_attr(trigger.entity_id, 'route') }}, состояние={{ states(sensor) }}.

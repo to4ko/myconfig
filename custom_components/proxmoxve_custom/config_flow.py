@@ -88,11 +88,14 @@ REALM_SELECTOR = selector.SelectSelector(
         translation_key="realm",
     )
 )
+PASSWORD_SELECTOR = selector.TextSelector(
+    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+)
 SCHEMA_HOST_AUTH: vol.Schema = vol.Schema(
     {
         vol.Required(CONF_USERNAME): str,
         vol.Optional(CONF_TOKEN_NAME, default=""): str,
-        vol.Required(CONF_PASSWORD): str,
+        vol.Required(CONF_PASSWORD): PASSWORD_SELECTOR,
         vol.Optional(CONF_REALM, default=DEFAULT_REALM): REALM_SELECTOR,
     }
 )
@@ -103,7 +106,7 @@ SCHEMA_CLUSTER_HA_AUTH: vol.Schema = vol.Schema(
     {
         vol.Optional(CONF_HA_ADMIN_USERNAME, default=""): str,
         vol.Optional(CONF_HA_ADMIN_TOKEN_NAME, default=""): str,
-        vol.Optional(CONF_HA_ADMIN_PASSWORD, default=""): str,
+        vol.Optional(CONF_HA_ADMIN_PASSWORD, default=""): PASSWORD_SELECTOR,
         vol.Optional(CONF_HA_ADMIN_REALM, default=DEFAULT_REALM): REALM_SELECTOR,
     }
 )
@@ -604,15 +607,13 @@ class ProxmoxOptionsFlowHandler(config_entries.OptionsFlow):
         device_identifier: str,
     ) -> bool:
         """Remove device."""
-        device_identifiers = {(DOMAIN, device_identifier)}
         dev_reg = dr.async_get(self.hass)
-        device = dev_reg.async_get_or_create(
-            config_entry_id=entry_id,
-            identifiers=device_identifiers,
+        device = dev_reg.async_get_device_by_identifier(
+            (DOMAIN, device_identifier), entry_id
         )
-
-        dev_reg.async_remove_device(device.id)
-        LOGGER.debug("Device %s (%s) removed", device.name, device.id)
+        if device is not None:
+            dev_reg.async_update_device(device.id, remove_config_entry_id=entry_id)
+            LOGGER.debug("Device %s (%s) removed", device.name, device.id)
         return True
 
     async def async_process_selection_changes(

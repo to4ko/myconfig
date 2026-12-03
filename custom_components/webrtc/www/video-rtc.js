@@ -438,15 +438,34 @@ export class VideoRTC extends HTMLElement {
 
             const sb = ms.addSourceBuffer(msg.value);
             sb.mode = 'segments'; // segments or sequence
+
+            const ws = this.ws;
+            const isActive = () => this.ws === ws && ws.readyState === WebSocket.OPEN;
+            const reconnect = () => {
+                this.mseCodecs = '';
+                ws.close();
+            };
+
+            const append = data => {
+                try {
+                    sb.appendBuffer(data);
+                    return true;
+                } catch (e) {
+                    reconnect();
+                    return false;
+                }
+            };
+
+            const buf = new Uint8Array(2 * 1024 * 1024);
+            let bufLen = 0;
+
             sb.addEventListener('updateend', () => {
+                if (!isActive()) return;
+
                 if (!sb.updating && bufLen > 0) {
-                    try {
-                        const data = buf.slice(0, bufLen);
-                        sb.appendBuffer(data);
-                        bufLen = 0;
-                    } catch (e) {
-                        // console.debug(e);
-                    }
+                    const data = buf.slice(0, bufLen);
+                    bufLen = 0;
+                    if (!append(data)) return;
                 }
 
                 try {
@@ -471,22 +490,22 @@ export class VideoRTC extends HTMLElement {
                 }
             });
 
-            const buf = new Uint8Array(2 * 1024 * 1024);
-            let bufLen = 0;
-
             this.ondata = data => {
-                if (sb.updating || bufLen > 0) {
-                    const b = new Uint8Array(data);
-                    buf.set(b, bufLen);
-                    bufLen += b.byteLength;
-                    // console.debug('VideoRTC.buffer', b.byteLength, bufLen);
-                } else {
-                    try {
-                        sb.appendBuffer(data);
-                    } catch (e) {
-                        // console.debug(e);
-                    }
+                if (!isActive()) return;
+
+                if (!sb.updating && bufLen === 0) {
+                    append(data);
+                    return;
                 }
+
+                const b = new Uint8Array(data);
+                if (b.byteLength > buf.length - bufLen) {
+                    reconnect();
+                    return;
+                }
+
+                buf.set(b, bufLen);
+                bufLen += b.byteLength;
             };
         };
     }

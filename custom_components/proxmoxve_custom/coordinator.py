@@ -13,14 +13,12 @@ from datetime import datetime, timedelta
 from functools import partial
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import quote
-from zoneinfo import ZoneInfo
 
 import homeassistant.util.dt as dt_util
 from homeassistant.const import CONF_HOST, CONF_USERNAME
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.typing import UNDEFINED, UndefinedType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from proxmoxer import AuthenticationError, ProxmoxAPI
 from proxmoxer.core import ResourceException
@@ -51,6 +49,7 @@ from .const import (
     SMART_READS_PER_NODE,
     SMART_UPDATE_INTERVAL,
     TASKS_UPDATE_INTERVAL,
+    UNDEFINED,
     UPDATE_INTERVAL,
     UPDATE_INTERVAL_CHOICES,
     ProxmoxType,
@@ -94,6 +93,7 @@ if TYPE_CHECKING:
 
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
+    from homeassistant.helpers.typing import UndefinedType
 
 
 def _try_parse_float(raw: object) -> float | None:
@@ -3307,6 +3307,7 @@ class ProxmoxTaskCoordinator(ProxmoxCoordinator):
         # Filter for failed tasks in the last 24 hours (86400 seconds)
         current_time = int(time.time())
         twenty_four_hours_ago = current_time - 86400
+        tz = await dt_util.async_get_time_zone(self.hass.config.time_zone)
 
         failed_tasks = []
         for task in api_status:
@@ -3324,7 +3325,6 @@ class ProxmoxTaskCoordinator(ProxmoxCoordinator):
                 and task_status != ""  # Ignore tasks with empty status
             ):
                 # Convert timestamps to readable dates in Home Assistant's timezone
-                tz = ZoneInfo(str(self.hass.config.time_zone))
                 starttime_str = datetime.fromtimestamp(task_starttime, tz=tz).strftime(
                     "%Y-%m-%d %H:%M:%S"
                 )

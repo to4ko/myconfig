@@ -387,6 +387,11 @@
 # ##################################
 # Hall Big - Kiosk Screen Stay On While Presence
 # ##################################
+# 2026-11-29: screenOn не сбрасывает 30-секундный таймер самой Fully, поэтому
+# экран всё равно гас через 30 с. Теперь на время присутствия продлеваем сам
+# таймер киоска (number.kiosk_screen_off_timer = 3600), а после ухода сразу
+# возвращаем 30 с — экран гаснет примерно через 30 с.
+# Присутствие считается по датчику присутствия ИЛИ по движению за последние 30 с.
 - alias: hall_big_kiosk_screen_stay_on_presence
   id: hall_big_kiosk_screen_stay_on_presence
   initial_state: true
@@ -396,24 +401,64 @@
     - trigger: state
       entity_id: binary_sensor.fc4d6a1edb36_occupancy
       to: "on"
-    - trigger: time_pattern
-      seconds: "/20"
-  conditions:
-    - condition: state
+      id: returned
+    - trigger: state
       entity_id: binary_sensor.fc4d6a1edb36_occupancy
-      state: "on"
-    - condition: state
-      entity_id: binary_sensor.tod_day
-      state: "on"
-    - condition: state
-      entity_id: switch.system_security_mode
-      state: "off"
-    - condition: state
-      entity_id: switch.kiosk_screen
-      state: "on"
+      to: "off"
+      id: occupancy_off
+    - trigger: state
+      entity_id: binary_sensor.0x00158d0001e05856_motion
+      to: "on"
+      id: motion
+    - trigger: state
+      entity_id: binary_sensor.0x00158d0001e05856_motion
+      to: "off"
+      for: "00:00:30"
+      id: motion_stopped
+    - trigger: time_pattern
+      minutes: "/5"
+      id: keep
   actions:
-    - action: rest_command.fully_kiosk_screen_on
-      continue_on_error: true
+    - if:
+        # присутствие = датчик присутствия ИЛИ движение в последние 30 с
+        - condition: template
+          value_template: >-
+            {{ is_state('binary_sensor.fc4d6a1edb36_occupancy', 'on')
+               or (as_timestamp(now()) - as_timestamp(state_attr('binary_sensor.0x00158d0001e05856_motion', 'last_triggered'), 0)) < 30 }}
+        - condition: state
+          entity_id: binary_sensor.tod_day
+          state: "on"
+        - condition: state
+          entity_id: switch.system_security_mode
+          state: "off"
+      then:
+        # ветка «вернулся»: если экран уже погас — разбудить, если горит — только продлить
+        - if:
+            - condition: state
+              entity_id: switch.kiosk_screen
+              state: "off"
+          then:
+            - action: rest_command.fully_kiosk_screen_on
+              continue_on_error: true
+        - if:
+            - condition: template
+              value_template: "{{ states('number.kiosk_screen_off_timer') | int(0) != 3600 }}"
+          then:
+            - action: number.set_value
+              target:
+                entity_id: number.kiosk_screen_off_timer
+              data:
+                value: 3600
+      else:
+        - if:
+            - condition: template
+              value_template: "{{ states('number.kiosk_screen_off_timer') | int(0) != 30 }}"
+          then:
+            - action: number.set_value
+              target:
+                entity_id: number.kiosk_screen_off_timer
+              data:
+                value: 30
 
 # ##################################
 # Hall Big - Kiosk Screen Wake On Door Motion

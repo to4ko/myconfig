@@ -1,0 +1,63 @@
+# ############################################################################
+# Здоровье пути облака UniFi: правило dport 8883 и целевая таблица маршрутов
+#
+# Консоль публикует в своём датчике два признака (раз в минуту):
+#   rule  = ok | problem | not needed   (правило стоит и совпадает с ожидаемым)
+#   table = ok | missing | -            (таблица маршрутов, на которую оно ссылается)
+#
+# Здесь они превращаются в бинарные сенсоры device_class=problem:
+#   off = всё в порядке, on = правило пропало или таблица исчезла
+# (например, после обновления Network).
+#
+# Тревогу делает automation/system/cloud_path_broken.yaml (5 минут).
+# Шаблоны без триггера: пересчитываются при каждом обновлении датчика консоли.
+# ############################################################################
+
+  - binary_sensor:
+      - name: UniFi Cloud Path Home
+        unique_id: unifi_cloud_path_home
+        device_class: problem
+        availability: "{{ state_attr('sensor.unifi_cloud_home', 'rule') is not none }}"
+        state: >-
+          {{ state_attr('sensor.unifi_cloud_home', 'rule') == 'problem'
+             or state_attr('sensor.unifi_cloud_home', 'table') == 'missing' }}
+        attributes:
+          rule: "{{ state_attr('sensor.unifi_cloud_home', 'rule') }}"
+          table: "{{ state_attr('sensor.unifi_cloud_home', 'table') }}"
+          route: "{{ state_attr('sensor.unifi_cloud_home', 'route') }}"
+
+      - name: UniFi Cloud Path Lena
+        unique_id: unifi_cloud_path_lena
+        device_class: problem
+        availability: "{{ state_attr('sensor.unifi_cloud_lena', 'rule') is not none }}"
+        state: >-
+          {{ state_attr('sensor.unifi_cloud_lena', 'rule') == 'problem'
+             or state_attr('sensor.unifi_cloud_lena', 'table') == 'missing' }}
+        attributes:
+          rule: "{{ state_attr('sensor.unifi_cloud_lena', 'rule') }}"
+          table: "{{ state_attr('sensor.unifi_cloud_lena', 'table') }}"
+          route: "{{ state_attr('sensor.unifi_cloud_lena', 'route') }}"
+
+      - name: UniFi Cloud Path Parents
+        unique_id: unifi_cloud_path_parents
+        device_class: problem
+        availability: "{{ state_attr('sensor.unifi_cloud_parents', 'rule') is not none }}"
+        state: >-
+          {{ state_attr('sensor.unifi_cloud_parents', 'rule') == 'problem'
+             or state_attr('sensor.unifi_cloud_parents', 'table') == 'missing' }}
+        attributes:
+          rule: "{{ state_attr('sensor.unifi_cloud_parents', 'rule') }}"
+          table: "{{ state_attr('sensor.unifi_cloud_parents', 'table') }}"
+          route: "{{ state_attr('sensor.unifi_cloud_parents', 'route') }}"
+
+      - name: UniFi Cloud Path Vova
+        unique_id: unifi_cloud_path_vova
+        device_class: problem
+        availability: "{{ state_attr('sensor.unifi_cloud_vova', 'rule') is not none }}"
+        state: >-
+          {{ state_attr('sensor.unifi_cloud_vova', 'rule') == 'problem'
+             or state_attr('sensor.unifi_cloud_vova', 'table') == 'missing' }}
+        attributes:
+          rule: "{{ state_attr('sensor.unifi_cloud_vova', 'rule') }}"
+          table: "{{ state_attr('sensor.unifi_cloud_vova', 'table') }}"
+          route: "{{ state_attr('sensor.unifi_cloud_vova', 'route') }}"
