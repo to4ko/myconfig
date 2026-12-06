@@ -133,3 +133,51 @@
         - action: input_boolean.turn_off
           target:
             entity_id: "{{ outage_reported }}"
+
+# Смена маршрута UniFi. Шаблон подтверждает только путь, стабильный три минуты.
+- alias: system_cloud_route_change
+  id: system_cloud_route_change
+  initial_state: true
+  mode: queued
+  triggers:
+    - trigger: state
+      entity_id: sensor.unifi_cloud_confirmed_routes
+      attribute: routes
+  variables:
+    site_names:
+      home: Дом
+      lena: Лена
+      parents: Родители
+      vova: Вова
+    previous: >-
+      {{ (trigger.from_state.attributes.get('routes') or {}) if trigger.from_state is not none else {} }}
+    current: >-
+      {{ (trigger.to_state.attributes.get('routes') or {}) if trigger.to_state is not none else {} }}
+    changed: >-
+      {% set ns = namespace(sites=[]) %}
+      {% for site in site_names if site in previous and site in current and previous[site] != current[site] %}
+        {% set ns.sites = ns.sites + [site] %}
+      {% endfor %}
+      {{ ns.sites }}
+  conditions:
+    - condition: template
+      value_template: "{{ changed | count > 0 }}"
+  actions:
+    - action: notify.send_message
+      target:
+        entity_id: notify.telegram_dima
+      data:
+        message: |-
+          {% macro label(path) -%}
+            {%- set mode, route = path.split('|', 1) -%}
+            {%- if mode == 'direct' -%}
+              напрямую через {{ route | upper }}
+            {%- elif mode == 'wan' -%}
+              через {{ route | upper }} по отдельному правилу
+            {%- else -%}
+              через VPN {{ route }}
+            {%- endif -%}
+          {%- endmacro -%}
+          {%- for site in changed %}
+          Облако UniFi / {{ site_names[site] }} — {{ label(previous[site]) }} → {{ label(current[site]) }}.
+          {% endfor -%}

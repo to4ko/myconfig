@@ -1,0 +1,59 @@
+  - sensor:
+      - name: UniFi Cloud Observed Route Home
+        unique_id: unifi_cloud_observed_route_home
+        state: >-
+          {% set mode = state_attr('sensor.unifi_cloud_home', 'mode') %}
+          {% set route = state_attr('sensor.unifi_cloud_home', 'route') %}
+          {{ mode ~ '|' ~ route if mode in ['direct', 'wan', 'tunnel'] and route else 'unknown' }}
+
+      - name: UniFi Cloud Observed Route Lena
+        unique_id: unifi_cloud_observed_route_lena
+        state: >-
+          {% set mode = state_attr('sensor.unifi_cloud_lena', 'mode') %}
+          {% set route = state_attr('sensor.unifi_cloud_lena', 'route') %}
+          {{ mode ~ '|' ~ route if mode in ['direct', 'wan', 'tunnel'] and route else 'unknown' }}
+
+      - name: UniFi Cloud Observed Route Parents
+        unique_id: unifi_cloud_observed_route_parents
+        state: >-
+          {% set mode = state_attr('sensor.unifi_cloud_parents', 'mode') %}
+          {% set route = state_attr('sensor.unifi_cloud_parents', 'route') %}
+          {{ mode ~ '|' ~ route if mode in ['direct', 'wan', 'tunnel'] and route else 'unknown' }}
+
+      - name: UniFi Cloud Observed Route Vova
+        unique_id: unifi_cloud_observed_route_vova
+        state: >-
+          {% set mode = state_attr('sensor.unifi_cloud_vova', 'mode') %}
+          {% set route = state_attr('sensor.unifi_cloud_vova', 'route') %}
+          {{ mode ~ '|' ~ route if mode in ['direct', 'wan', 'tunnel'] and route else 'unknown' }}
+
+  - triggers:
+      - trigger: state
+        entity_id: &unifi_observed_routes
+          - sensor.unifi_cloud_observed_route_home
+          - sensor.unifi_cloud_observed_route_lena
+          - sensor.unifi_cloud_observed_route_parents
+          - sensor.unifi_cloud_observed_route_vova
+        not_to:
+          - unknown
+          - unavailable
+        for: "00:03:00"
+      # Подхватывает маршрут, если его исходное состояние уже было известно при загрузке шаблонов.
+      - trigger: time_pattern
+        minutes: "/1"
+    variables:
+      observed_routes: *unifi_observed_routes
+    sensor:
+      - name: UniFi Cloud Confirmed Routes
+        unique_id: unifi_cloud_confirmed_routes
+        state: "ready"
+        attributes:
+          routes: >-
+            {% set ns = namespace(routes=this.attributes.get('routes') or {}) %}
+            {% set cutoff = now() - timedelta(minutes=3) %}
+            {% for entity in expand(observed_routes)
+               if entity.state not in ['unknown', 'unavailable'] and entity.last_changed <= cutoff %}
+              {% set site = entity.entity_id.rsplit('_', 1)[-1] %}
+              {% set ns.routes = dict(ns.routes, **{site: entity.state}) %}
+            {% endfor %}
+            {{ ns.routes }}
