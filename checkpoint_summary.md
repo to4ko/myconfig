@@ -1,1 +1,0 @@
-Wrote file successfully: checkpoint_summary.md
