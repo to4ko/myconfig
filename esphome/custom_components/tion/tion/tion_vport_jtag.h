@@ -9,6 +9,7 @@
 #include <driver/usb_serial_jtag.h>
 
 #include "esphome/core/log.h"
+#include "esphome/core/alloc_helpers.h"
 
 #include "esphome/components/uart/uart_component.h"
 #include "esphome/components/vport/vport_uart.h"

@@ -1,4 +1,5 @@
 #include "esphome/core/log.h"
+#include "esphome/core/alloc_helpers.h"
 
 #include "tion_climate_helpers.h"
 #include "tion_climate.h"

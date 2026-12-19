@@ -1,0 +1,85 @@
+- alias: system_unifi_mqtt_diagnostics
+  id: system_unifi_mqtt_diagnostics
+  description: Уведомления о частой смене пути MQTT и ошибке DNS VIP UniFi.
+  initial_state: true
+  mode: queued
+  max: 10
+  triggers:
+    - trigger: state
+      id: flaps
+      entity_id: sensor.unifi_mqtt_route_changes
+      attribute: flapping_sites
+    - trigger: state
+      id: dns
+      entity_id:
+        - sensor.unifi_cloud_home
+        - sensor.unifi_cloud_lena
+        - sensor.unifi_cloud_parents
+        - sensor.unifi_cloud_vova
+      attribute: vip_ok
+  variables:
+    site_names:
+      home: Дом
+      lena: Лена
+      parents: Родители
+      vova: Вова
+  actions:
+    - choose:
+        - conditions:
+            - condition: trigger
+              id: flaps
+          sequence:
+            - variables:
+                previous: >-
+                  {{ (trigger.from_state.attributes.get('flapping_sites') or []) if trigger.from_state is not none else [] }}
+                current: >-
+                  {{ (trigger.to_state.attributes.get('flapping_sites') or []) if trigger.to_state is not none else [] }}
+            - variables:
+                alert_sites: >-
+                  {{ current | reject('in', previous) | list }}
+            - condition: template
+              value_template: "{{ alert_sites | count > 0 }}"
+            - action: notify.send_message
+              target:
+                entity_id: notify.telegram_dima
+              data:
+                message: |-
+                  {% macro route_label(dev, a) -%}
+                    {%- if a.get('wan') == dev and a.get('route') in ['wan1', 'wan2', 'wan3'] -%}
+                      {{ a.route | upper }}
+                    {%- elif a.get('update_iface') == dev and a.get('update_route') in ['wan1', 'wan2', 'wan3'] and a.get('update_status') == 'available' -%}
+                      {{ a.update_route | upper }}
+                    {%- elif a.get('lan_proxy_iface') == dev and a.get('lan_proxy_route') in ['wan1', 'wan2', 'wan3'] and a.get('lan_proxy_status') == 'available' -%}
+                      {{ a.lan_proxy_route | upper }}
+                    {%- elif dev.startswith('wgsts') -%}
+                      Site Magic
+                    {%- elif dev.startswith('wgclt') -%}
+                      VPN {{ a.get('tunnel') or dev if a.get('mqtt_dev') == dev else dev }}
+                    {%- else -%}
+                      {{ dev }}
+                    {%- endif -%}
+                  {%- endmacro -%}
+                  {% for site in alert_sites -%}
+                    {% set item = trigger.to_state.attributes.sites[site] -%}
+                    {% set cloud = states['sensor.unifi_cloud_' ~ site] -%}
+                    🔄 Облако UniFi / {{ site_names[site] }}. Смен маршрута MQTT за 15 минут — {{ item.changes | count }}. Сейчас {{ route_label(item.pair[0], cloud.attributes) }}, прокси {{ {'46.29.236.15': 'ZTV', '138.124.115.60': 'Aeza DE'}.get(item.pair[1], item.pair[1]) }}.
+                  {% endfor -%}
+        - conditions:
+            - condition: template
+              value_template: >-
+                {{ trigger.id == 'dns'
+                   and trigger.to_state is not none
+                   and trigger.to_state.state not in ['unknown', 'unavailable']
+                   and trigger.to_state.attributes.get('vip_ok') is sameas false
+                   and trigger.to_state.attributes.get('vip_dns_error')
+                   and (trigger.from_state is none
+                        or trigger.from_state.attributes.get('vip_ok') is not sameas false) }}
+          sequence:
+            - action: notify.send_message
+              target:
+                entity_id: notify.telegram_dima
+              data:
+                message: >-
+                  {% set site = trigger.entity_id.rsplit('_', 1)[-1] %}
+                  ⚠️ Облако UniFi / {{ site_names[site] }}. Сторож DNS VIP сообщил об ошибке.
+                  {{ trigger.to_state.attributes.vip_dns_error }}

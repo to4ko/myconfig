@@ -1,6 +1,7 @@
 #include "esphome/core/defines.h"
 #ifdef USE_VPORT_BLE
 #include "esphome/core/log.h"
+#include "esphome/core/alloc_helpers.h"
 #include "esphome/core/application.h"
 #include "vport_ble.h"
 

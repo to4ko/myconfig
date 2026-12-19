@@ -2,6 +2,7 @@
 
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/alloc_helpers.h"
 
 #include "../tion-api/tion-api.h"
 #include "tion_component.h"

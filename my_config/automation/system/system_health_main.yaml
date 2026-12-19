@@ -336,4 +336,10 @@
     - action: notify.send_message
       data:
         entity_id: notify.telegram_dima
-        message: "\U000026a0 HP mini: память вне процессов {{ trigger.json.unattrib }} ГБ, занято {{ trigger.json.commit }} из {{ trigger.json.limit }} ГБ. Firefox: about:memory -> Measure and save"
+        message: |-
+          {% if trigger.json.test | default(false) %}🧪 Тест. {% else %}⚠ {% endif %}HP mini — память
+          Commit {{ trigger.json.commit }} из {{ trigger.json.limit }} ГБ{% if trigger.json.commit_pct is defined %} ({{ trigger.json.commit_pct }}%){% endif %}.
+          Вне private bytes и пулов ядра {{ trigger.json.unattrib }} ГБ.
+          {% if trigger.json.avail is defined %}Свободно RAM {{ trigger.json.avail }} ГБ.
+          {% endif %}Private bytes по приложениям (МБ): {{ trigger.json.private_top | default('нет данных', true) }}
+          {% if trigger.json.gpu_total is defined and trigger.json.gpu_total is not none %}GPU commit {{ trigger.json.gpu_total }} ГБ. Лидеры (МБ): {{ trigger.json.gpu_top | default('нет данных', true) }}{% else %}GPU: нет данных{% endif %}

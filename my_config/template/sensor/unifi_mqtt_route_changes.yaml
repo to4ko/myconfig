@@ -1,0 +1,57 @@
+- triggers:
+    - trigger: state
+      entity_id: &cloud_sources
+        - sensor.unifi_cloud_home
+        - sensor.unifi_cloud_lena
+        - sensor.unifi_cloud_parents
+        - sensor.unifi_cloud_vova
+    - trigger: time_pattern
+      minutes: "/1"
+    - trigger: homeassistant
+      event: start
+  variables:
+    cloud_sources: *cloud_sources
+  actions:
+    - variables:
+        timestamp: "{{ as_timestamp(now()) }}"
+        previous: "{{ state_attr('sensor.unifi_mqtt_route_changes', 'sites') or {} }}"
+    - variables:
+        next_sites: >-
+          {% set ns = namespace(sites={}) %}
+          {% for entity in expand(cloud_sources) %}
+            {% set site = entity.entity_id.rsplit('_', 1)[-1] %}
+            {% set old = previous.get(site, {}) %}
+            {% set changes = old.get('changes', []) | select('gt', timestamp - 900) | list %}
+            {% set seen = old.get('seen', 0) %}
+            {% set pair = old.get('pair', []) %}
+            {% set a = entity.attributes %}
+            {% set sampled = as_timestamp(entity.last_updated, 0) %}
+            {% if entity.state in ['connected', 'session-only']
+                  and a.get('session') == 'yes' and a.get('mqtt_dev') and a.get('mqtt_proxy')
+                  and 0 <= timestamp - sampled < 360 and sampled > seen %}
+              {% set current = [a.mqtt_dev, a.mqtt_proxy] %}
+              {% if pair and current != pair and sampled - seen < 360 %}
+                {% set changes = changes + [sampled] %}
+              {% endif %}
+              {% set pair = current %}
+              {% set seen = sampled %}
+            {% endif %}
+            {% set ns.sites = dict(ns.sites, **{site: dict(pair=pair, seen=seen, changes=changes)}) %}
+          {% endfor %}
+          {{ ns.sites }}
+  sensor:
+    - name: UniFi MQTT Route Changes
+      default_entity_id: sensor.unifi_mqtt_route_changes
+      unique_id: unifi_mqtt_route_changes
+      icon: mdi:lan-disconnect
+      state: >-
+        {{ next_sites.values() | selectattr('changes', 'defined')
+           | map(attribute='changes') | map('count') | select('ge', 3) | list | count }}
+      attributes:
+        sites: "{{ next_sites }}"
+        flapping_sites: >-
+          {% set ns = namespace(sites=[]) %}
+          {% for site, item in next_sites.items() if item.changes | count >= 3 %}
+            {% set ns.sites = ns.sites + [site] %}
+          {% endfor %}
+          {{ ns.sites }}

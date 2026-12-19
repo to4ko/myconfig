@@ -63,7 +63,7 @@
 **Proxmox Node 2**
   - [Minisforum MS01](https://store.minisforum.com/products/minisforum-ms-01)
   - Intel i9-12900H
-  - 2*8Gb DDR5 SODIMM
+  - 2*16Gb DDR5 SODIMM
   - 512Gb Samsung PM9A1 M.2
   - 2Tb Micron 7400 Pro U.3
   - 2Tb Intel P4510 U.2
@@ -265,10 +265,7 @@
   - Yandex Ststion Midi (2ea)
 
 **Other Devices:**
-  - Lenovo Xiaoxin Pad 2024 8/128 with Fully Kiosk Browser
-  - not in use - Digma z801 Tablet
-  - not in use - SLS Gateway
-  - not in use - DIYRuZ_Geiger Sensor
+  - Lenovo Xiaoxin Pad Pro 2025 8/128 with Fully Kiosk Browser
   - Shelly EM
   - Shelly 1PM (2ea)
   - Shelly 1 (2ea)
@@ -279,11 +276,13 @@
   - Sonoff S60 Plug (2ea)
 
 # Software configuration
-**Proxmox Node Software:**
+**Proxmox Software:**
   - Proxmox VE
       * HAOS (main instance)
       * HAOS (backup instance)
       * Plex
+      * Emby
+      * Jellyfin
       * Zabbix Server
       * NGINX Proxy Manager
       * Bitwarden
@@ -296,7 +295,6 @@
     * InfluxDB
     * Transmission
     * qBitTorrent
-    * Adguard home (not in use)
 
 **Backup Storage Unit Software**
   - DSM 7.x

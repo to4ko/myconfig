@@ -6489,8 +6489,17 @@ views:
             title: Состояние облака
             content: |
               {%- set sites = [('home','Дом'), ('lena','Лена'), ('parents','Родители'), ('vova','Вова')] -%}
-              {%- set ns = namespace(rows=[]) -%}
-              {%- for key, name in sites -%}
+              {%- set update_labels = {
+                'checking': 'проверка…', 'disabled': 'выкл.', 'unavailable': '**нет доступа**',
+                'unknown': 'путь неизвестен', 'stale': 'устарело'
+              } -%}
+              {%- set lan_labels = {
+                'checking': 'проверка…', 'unavailable': '**нет доступа**',
+                'unknown': 'путь неизвестен', 'stale': 'устарело'
+              } -%}
+              {%- set proxy_labels = {'138.124.115.60': 'Aeza', '46.29.236.15': 'ZTV'} -%}
+              {%- set ns = namespace(rows=[], lan_error='') -%}
+              {%- for key in sites | map(attribute=0) -%}
               {%- set s = 'sensor.unifi_cloud_' ~ key -%}
               {%- set st = states(s) -%}
               {%- set route = state_attr(s, 'route') or '—' -%}
@@ -6505,17 +6514,45 @@ views:
               {%- else -%}
               {%- set data = 'нет данных' -%}
               {%- endif -%}
+              {%- set update_status = state_attr(s, 'update_status') -%}
+              {%- set proxy_ip = state_attr(s, 'update_proxy') -%}
+              {%- set proxy = proxy_labels.get(proxy_ip, '—') if fresh == 'on' and update_status == 'available' else '—' -%}
+              {%- if fresh != 'on' -%}
+              {%- set updates = '—' -%}
+              {%- elif update_status == 'available' -%}
+              {%- set updates = state_attr(s, 'update_route') or 'путь неизвестен' -%}
+              {%- else -%}
+              {%- set updates = update_labels.get(update_status, '—') -%}
+              {%- endif -%}
+              {%- set lan = '—' -%}
+              {%- if key == 'home' and fresh == 'on' -%}
+                {%- set lan_status = state_attr(s, 'lan_proxy_status') -%}
+                {%- if lan_status == 'available' -%}
+                  {%- set lan_route = state_attr(s, 'lan_proxy_route') -%}
+                  {%- set lan = lan_route if lan_route and lan_route != state_attr(s, 'lan_proxy_iface') else 'путь неизвестен' -%}
+                {%- else -%}
+                  {%- set lan = lan_labels.get(lan_status, '—') -%}
+                  {%- if lan_status in ['unavailable', 'unknown'] -%}
+                    {%- set ns.lan_error = state_attr(s, 'lan_proxy_error') or '' -%}
+                  {%- endif -%}
+                {%- endif -%}
+              {%- endif -%}
               {%- set link = 'ok' if is_state('binary_sensor.site_' ~ key ~ '_alive', 'on') else 'НЕТ' -%}
               {%- set rule_txt = 'проблема' if (rule == 'problem' or tbl == 'missing') else rule -%}
               {%- set st_txt = ('**' ~ st ~ '**') if st != 'connected' else st -%}
               {%- set data_txt = ('**' ~ data ~ '**') if data != 'ok' else data -%}
               {%- set link_txt = ('**' ~ link ~ '**') if link != 'ok' else link -%}
               {%- set rule_out = ('**' ~ rule_txt ~ '**') if rule_txt not in ['ok', 'not needed'] else rule_txt -%}
-              {%- set ns.rows = ns.rows + ['| ' ~ name ~ ' | ' ~ st_txt ~ ' | ' ~ route ~ ' | ' ~ rule_out ~ ' | ' ~ data_txt ~ ' | ' ~ link_txt ~ ' |'] -%}
+              {%- set ns.rows = ns.rows + [(st_txt, route, updates, proxy, lan, rule_out, data_txt, link_txt)] -%}
               {%- endfor -%}
-              | Площадка | Облако | Маршрут | Правило | Данные | Связь |
-              |---|---|---|---|---|---|
-              {{ ns.rows | join('\n') }}
+              | Показатель |{% for site in sites | map(attribute=1) %} <center>{{ site | e }}</center> |{% endfor %}
+              |:---|:---:|:---:|:---:|:---:|
+              {% for label in ['Облако', 'Маршрут облака', 'Обновления', 'Прокси обновлений', 'LAN-прокси', 'Правило', 'Данные', 'Связь'] -%}
+              | {{ label }} | {{ ns.rows | map(attribute=loop.index0) | join(' | ') }} |
+              {% endfor -%}
+              {% if ns.lan_error %}
+              **LAN-прокси (Дом)** — {{ ns.lan_error | e }}
+              {% endif %}
 
 
       - type: vertical-stack

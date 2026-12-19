@@ -6,17 +6,26 @@
   max_exceeded: silent
   triggers:
     - trigger: state
+      id: session_lost
       entity_id:
         - sensor.unifi_cloud_home
         - sensor.unifi_cloud_lena
         - sensor.unifi_cloud_parents
         - sensor.unifi_cloud_vova
-      not_from:
-        - unknown
-        - unavailable
-      not_to:
-        - unknown
-        - unavailable
+      attribute: session
+      from: "yes"
+      to: "no"
+      for: "00:02:00"
+    - trigger: state
+      id: session_recovered
+      entity_id:
+        - sensor.unifi_cloud_home
+        - sensor.unifi_cloud_lena
+        - sensor.unifi_cloud_parents
+        - sensor.unifi_cloud_vova
+      attribute: session
+      from: "no"
+      to: "yes"
       for: "00:02:00"
   variables:
     ping_map:
@@ -31,8 +40,6 @@
       sensor.unifi_cloud_vova: Вова
   conditions:
     - condition: template
-      value_template: "{{ trigger.from_state.state != trigger.to_state.state }}"
-    - condition: template
       value_template: >-
         {{ trigger.from_state is not none
            and trigger.from_state.state not in ['', 'unknown', 'unavailable'] }}
@@ -41,23 +48,25 @@
         {% set p = ping_map.get(trigger.entity_id) %}
         {{ p is not none and is_state(p, 'on') }}
   actions:
+    - condition: template
+      value_template: >-
+        {% set current = states[trigger.entity_id] %}
+        {{ current.state not in ['unknown', 'unavailable']
+           and current.attributes.get('session') == trigger.to_state.attributes.get('session') }}
     - action: notify.send_message
       data:
         entity_id: notify.telegram_dima
         message: >-
-          {% set s = trigger.to_state.state %}
-          {% set a = trigger.to_state.attributes %}
-          Облако UniFi / {{ site_map.get(trigger.entity_id, trigger.entity_id) }}: {{ trigger.from_state.state }} → {{ s }}.
-          Маршрут: {{ a.get('route') or a.get('mode', '?') }}, сессия: {{ a.get('session', '?') }}.
-          {% if s == 'blocked' %}
-          Ни сессии, ни хендшейка: облако недоступно и переподключиться не сможет.
-          {% elif s == 'session-only' %}
-          Сессия ещё жива, но хендшейк с nca-iot-us-west-2.svc.ui.com не проходит:
-          после обрыва консоль в Site Manager не вернётся.
-          {% elif s == 'handshake-ok' %}
-          Сессии нет, но хендшейк проходит — ждём переподключения.
-          {% elif s == 'connected' %}
-          Облачная сессия установлена.
+          {% set current = states[trigger.entity_id] %}
+          {% set route = current.attributes.get('route') %}
+          {% if trigger.id == 'session_lost' %}⚠️{% else %}✅{% endif %} Облако UniFi / {{ site_map[trigger.entity_id] }}.
+          {% if trigger.id == 'session_lost' %}
+          Сессия MQTT потеряна.
+          {% else %}
+          Сессия MQTT восстановлена.
+          {% endif %}
+          {% if route %}
+          Маршрут для новых подключений: {{ route }}.
           {% endif %}
 
 # #####################################################################################
@@ -117,10 +126,10 @@
         entity_id: notify.telegram_dima
         message: >-
           {% if trigger.id == 'down' %}
-          Нет связи с площадкой {{ site }} больше 10 минут.
+          ⚠️ Нет связи с площадкой {{ site }} больше 10 минут.
           Данные об облаке по ней не обновляются, ложных тревог не будет.
           {% else %}
-          Связь с площадкой {{ site }} восстановлена.
+          ✅ Связь с площадкой {{ site }} восстановлена.
           {% endif %}
     - if:
         - condition: trigger
@@ -170,14 +179,14 @@
         message: |-
           {% macro label(path) -%}
             {%- set mode, route = path.split('|', 1) -%}
-            {%- if mode == 'direct' -%}
-              напрямую через {{ route | upper }}
-            {%- elif mode == 'wan' -%}
-              через {{ route | upper }} по отдельному правилу
+            {%- if mode in ['direct', 'wan'] -%}
+              {{ route | upper }}
+            {%- elif route == 'Дом' -%}
+              Дом (Site Magic)
             {%- else -%}
               через VPN {{ route }}
             {%- endif -%}
           {%- endmacro -%}
           {%- for site in changed %}
-          Облако UniFi / {{ site_names[site] }} — {{ label(previous[site]) }} → {{ label(current[site]) }}.
+          🔄 Облако UniFi / {{ site_names[site] }}. Маршрут для новых подключений: {{ label(previous[site]) }} → {{ label(current[site]) }}.
           {% endfor -%}
