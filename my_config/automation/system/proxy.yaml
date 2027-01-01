@@ -14,9 +14,10 @@
       entity_id:
         - sensor.proxy_suspects
         - sensor.proxy2_suspects
+        - sensor.proxy3_suspects
       attribute: new
   variables:
-    proxy_name: "{{ 'ZTV' if trigger.entity_id == 'sensor.proxy2_suspects' else 'Aeza' }}"
+    proxy_name: "{{ {'sensor.proxy_suspects': 'Aeza DE', 'sensor.proxy2_suspects': 'ZTV', 'sensor.proxy3_suspects': 'Aeza SWE'}[trigger.entity_id] }}"
     new_ips: >-
       {{ (trigger.to_state.attributes.get('new') or []) if trigger.to_state is not none else [] }}
   conditions:
@@ -76,6 +77,22 @@
                   Прокси UniFi (ZTV)
 
                   {{ ztv_report.content.text }}
+        - sequence:
+            - action: rest_command.proxy3_foreign_report
+              response_variable: swe_report
+              continue_on_error: true
+            - condition: template
+              value_template: >-
+                {{ swe_report is defined and swe_report.status == 200
+                   and swe_report.content is mapping and swe_report.content.text is string
+                   and swe_report.content.text | length > 20 }}
+            - action: notify.send_message
+              data:
+                entity_id: notify.telegram_dima
+                message: |-
+                  Прокси UniFi (Aeza SWE)
+
+                  {{ swe_report.content.text }}
 
 # #####################################################################################
 # SYSTEM - UniFi proxy link
@@ -115,6 +132,41 @@
           {% set m = ((trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() // 60) | int %}
           Прокси UniFi снова отвечает, не отвечал {{ m // 60 }} ч {{ m % 60 }} мин.
           {% endif %}
+- alias: system_proxy3_link_notify
+  id: system_proxy3_link_notify
+  initial_state: true
+  mode: queued
+  max: 3
+  max_exceeded: silent
+  triggers:
+    - trigger: state
+      entity_id: sensor.proxy3_suspects
+      to: unavailable
+      for: "01:00:00"
+      id: down
+    - trigger: state
+      entity_id: sensor.proxy3_suspects
+      from: unavailable
+      not_to:
+        - unavailable
+        - unknown
+      id: up
+  conditions:
+    - condition: template
+      value_template: >-
+        {{ trigger.id == 'down'
+           or (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() >= 3600 }}
+  actions:
+    - action: notify.send_message
+      data:
+        entity_id: notify.telegram_dima
+        message: >-
+          {% if trigger.id == 'down' %}
+          Прокси UniFi (Aeza SWE) не отвечает больше часа.
+          {% else %}
+          {% set m = ((trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() // 60) | int %}
+          Прокси UniFi (Aeza SWE) снова отвечает, не отвечал {{ m // 60 }} ч {{ m % 60 }} мин.
+          {% endif %}
 
 # #####################################################################################
 # SYSTEM - UniFi proxy whitelist
@@ -134,6 +186,7 @@
       entity_id:
         - sensor.proxy_suspects
         - sensor.proxy2_suspects
+        - sensor.proxy3_suspects
       from: unavailable
       not_to:
         - unavailable
@@ -156,6 +209,14 @@
             - condition: template
               value_template: "{{ has_value('sensor.proxy2_suspects') }}"
             - action: rest_command.proxy2_site_ips
+              continue_on_error: true
+              data:
+                ips: "{{ site_ips }}"
+
+        - sequence:
+            - condition: template
+              value_template: "{{ has_value('sensor.proxy3_suspects') }}"
+            - action: rest_command.proxy3_site_ips
               continue_on_error: true
               data:
                 ips: "{{ site_ips }}"

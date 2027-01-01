@@ -1,0 +1,50 @@
+# Detect Samba bound only to loopback after the network comes up.
+- alias: system_samba_lan_guard
+  id: system_samba_lan_guard
+  initial_state: true
+  mode: single
+  max_exceeded: silent
+  triggers:
+    - trigger: time_pattern
+      minutes: "/1"
+  conditions:
+    - condition: state
+      entity_id: sensor.local_ip
+      state:
+        - "192.168.1.14"
+        - "192.168.1.34"
+    - condition: state
+      entity_id: binary_sensor.samba_share_running
+      state: "on"
+    - condition: state
+      entity_id: sensor.samba_share_lan_status
+      state: "loopback_only"
+      for:
+        minutes: 2
+    - condition: template
+      value_template: >-
+        {{ as_timestamp(now()) - as_timestamp(this.attributes.last_triggered, 0) >= 900 }}
+  actions:
+    - action: hassio.app_restart
+      continue_on_error: true
+      data:
+        app: core_samba
+    - wait_template: "{{ is_state('sensor.samba_share_lan_status', 'ready') }}"
+      timeout:
+        seconds: 100
+      continue_on_timeout: true
+    - if:
+        - condition: template
+          value_template: "{{ not wait.completed }}"
+      then:
+        - action: persistent_notification.create
+          data:
+            notification_id: samba_share_lan_guard
+            title: Samba Share LAN недоступна
+            message: >-
+              Home Assistant: порт {{ states('sensor.local_ip') }}:445 после перезапуска
+              Samba недоступен. Статус {{ states('sensor.samba_share_lan_status') }}.
+      else:
+        - action: persistent_notification.dismiss
+          data:
+            notification_id: samba_share_lan_guard

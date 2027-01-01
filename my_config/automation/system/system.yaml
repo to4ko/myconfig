@@ -700,13 +700,19 @@
         - unknown
         - unavailable
   conditions:
+    # Уведомления при достижении или пересечении порогов 100, 150, 200...
     - condition: template
       value_template: >-
-        {{ trigger.from_state is not none and trigger.to_state is not none
-           and is_number(trigger.from_state.state) and is_number(trigger.to_state.state)
-           and trigger.to_state.state | float(0) >= 100
-           and (trigger.to_state.state | float(0) // 50)
-             > (trigger.from_state.state | float(0) // 50) }}
+        {% if trigger.from_state is not none and trigger.to_state is not none
+              and is_number(trigger.from_state.state) and is_number(trigger.to_state.state) %}
+          {% set previous = trigger.from_state.state | float %}
+          {% set current = trigger.to_state.state | float %}
+          {{ (current >= 100 and current // 50 > previous // 50)
+             or (previous > 100 and (previous / 50) | round(0, 'ceil')
+                 > (current / 50) | round(0, 'ceil')) }}
+        {% else %}
+          false
+        {% endif %}
     # антифлуд Telegram: не чаще одного сообщения в 15 секунд
     - condition: template
       value_template: "{{ (as_timestamp(now()) - (as_timestamp(state_attr('automation.system_error_per_hour', 'last_triggered'), 0) | int(0))) > 15 }}"
@@ -714,10 +720,13 @@
     - action: notify.send_message
       data:
         entity_id: notify.telegram_dima
-        message: "\U000026a0 Внимание! Количество ошибок в час выросло до {{ trigger.to_state.state | int(0) }}"
+        message: >-
+          {% set increased = trigger.to_state.state | float > trigger.from_state.state | float %}
+          {{ '\U0001f4c8' if increased else '\U0001f4c9' }} Количество ошибок в час
+          {{ 'увеличилось' if increased else 'уменьшилось' }} до {{ trigger.to_state.state | int }}
 
 # ##################################
-# System - System Warinings per hour
+# System - System Warnings per hour
 # ##################################
 - alias: system_warning_per_hour
   id: system_warning_per_hour
@@ -725,12 +734,28 @@
   mode: single
   max_exceeded: silent
   triggers:
-    # ложное->истинное срабатывание только на порогах: 100, 150, 200 предупреждений в час
-    - trigger: template
-      value_template: >-
-        {{ (states('sensor.warning_counter_hourly')|int(0) >= 100)
-           and (states('sensor.warning_counter_hourly')|int(0) % 50 == 0) }}
+    - trigger: state
+      entity_id: sensor.warning_counter_hourly
+      not_from:
+        - unknown
+        - unavailable
+      not_to:
+        - unknown
+        - unavailable
   conditions:
+    # Уведомления при достижении или пересечении порогов 100, 150, 200...
+    - condition: template
+      value_template: >-
+        {% if trigger.from_state is not none and trigger.to_state is not none
+              and is_number(trigger.from_state.state) and is_number(trigger.to_state.state) %}
+          {% set previous = trigger.from_state.state | float %}
+          {% set current = trigger.to_state.state | float %}
+          {{ (current >= 100 and current // 50 > previous // 50)
+             or (previous > 100 and (previous / 50) | round(0, 'ceil')
+                 > (current / 50) | round(0, 'ceil')) }}
+        {% else %}
+          false
+        {% endif %}
     # антифлуд Telegram: не чаще одного сообщения в 15 секунд
     - condition: template
       value_template: "{{ (as_timestamp(now()) - (as_timestamp(state_attr('automation.system_warning_per_hour', 'last_triggered'), 0) | int(0))) > 15 }}"
@@ -738,7 +763,10 @@
     - action: notify.send_message
       data:
         entity_id: notify.telegram_dima
-        message: "\U000026a0 Внимание! Количество предупреждений в час выросло до {{states('sensor.warning_counter_hourly')|int(0)}}"
+        message: >-
+          {% set increased = trigger.to_state.state | float > trigger.from_state.state | float %}
+          {{ '\U0001f4c8' if increased else '\U0001f4c9' }} Количество предупреждений в час
+          {{ 'увеличилось' if increased else 'уменьшилось' }} до {{ trigger.to_state.state | int }}
 
 # ##################################
 # System - Critical Error notification

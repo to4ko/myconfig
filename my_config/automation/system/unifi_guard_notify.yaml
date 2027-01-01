@@ -1,0 +1,66 @@
+- alias: system_unifi_guard_notify
+  id: system_unifi_guard_notify
+  initial_state: true
+  mode: queued
+  max: 10
+  triggers:
+    - trigger: state
+      id: problem
+      entity_id:
+        - binary_sensor.unifi_aeza_guard_problem
+        - binary_sensor.unifi_webrtc_guard_problem
+      to: 'on'
+      for: '00:02:00'
+    - trigger: state
+      id: recovered
+      entity_id:
+        - binary_sensor.unifi_aeza_guard_problem
+        - binary_sensor.unifi_webrtc_guard_problem
+      from: 'on'
+      to: 'off'
+      for: '00:02:00'
+  variables:
+    services:
+      binary_sensor.unifi_aeza_guard_problem: Aeza WAN Guard
+      binary_sensor.unifi_webrtc_guard_problem: WebRTC Route Guard
+    sensors:
+      binary_sensor.unifi_aeza_guard_problem: sensor.unifi_aeza_wan
+      binary_sensor.unifi_webrtc_guard_problem: sensor.unifi_webrtc_home
+    reported:
+      binary_sensor.unifi_aeza_guard_problem: input_boolean.unifi_aeza_guard_alert_reported
+      binary_sensor.unifi_webrtc_guard_problem: input_boolean.unifi_webrtc_guard_alert_reported
+  actions:
+    - variables:
+        alert_reported: "{{ reported[trigger.entity_id] }}"
+    - condition: template
+      value_template: >-
+        {{ (trigger.id == 'problem' and is_state(trigger.entity_id, 'on') and is_state(alert_reported, 'off'))
+           or (trigger.id == 'recovered' and is_state(trigger.entity_id, 'off') and is_state(alert_reported, 'on')) }}
+    - action: notify.send_message
+      target:
+        entity_id: notify.telegram_dima
+      data:
+        message: >-
+          {% set source = sensors[trigger.entity_id] %}
+          {{ '\U0001f534' if trigger.id == 'problem' else '\U0001f7e2' }} UniFi Дом / {{ services[trigger.entity_id] }}.
+          {% if trigger.id == 'problem' %}
+            {% set updated = as_timestamp(state_attr(source, 'updated'), 0) %}
+            {% if not has_value(source) or not (0 <= as_timestamp(now()) - updated <= 180) %}
+              Нет свежих данных больше 3 минут.
+            {% else %}
+              Состояние: {{ state_attr(source, 'status') }}. Маршрут: {{ states(source) }}.
+            {% endif %}
+          {% else %}
+            Работа восстановлена. Маршрут: {{ states(source) }}.
+          {% endif %}
+    - if:
+        - condition: trigger
+          id: problem
+      then:
+        - action: input_boolean.turn_on
+          target:
+            entity_id: "{{ alert_reported }}"
+      else:
+        - action: input_boolean.turn_off
+          target:
+            entity_id: "{{ alert_reported }}"

@@ -391,7 +391,8 @@
 # экран всё равно гас через 30 с. Теперь на время присутствия продлеваем сам
 # таймер киоска (number.kiosk_screen_off_timer = 3600), а после ухода сразу
 # возвращаем 30 с — экран гаснет примерно через 30 с.
-# Присутствие считается по датчику присутствия ИЛИ по движению за последние 30 с.
+# Присутствие по датчику учитывается при выключенном режиме темноты.
+# Движение у двери за последние 30 с учитывается отдельно.
 - alias: hall_big_kiosk_screen_stay_on_presence
   id: hall_big_kiosk_screen_stay_on_presence
   initial_state: true
@@ -415,16 +416,31 @@
       to: "off"
       for: "00:00:30"
       id: motion_stopped
+    - trigger: state
+      entity_id: switch.system_dark_mode
+      to:
+        - "on"
+        - "off"
+      id: dark_mode_changed
     - trigger: time_pattern
       minutes: "/5"
       id: keep
   actions:
     - if:
-        # присутствие = датчик присутствия ИЛИ движение в последние 30 с
-        - condition: template
-          value_template: >-
-            {{ is_state('binary_sensor.fc4d6a1edb36_occupancy', 'on')
-               or (as_timestamp(now()) - as_timestamp(state_attr('binary_sensor.0x00158d0001e05856_motion', 'last_triggered'), 0)) < 30 }}
+        # В режиме темноты учитываем только недавнее движение у двери.
+        - condition: or
+          conditions:
+            - condition: and
+              conditions:
+                - condition: state
+                  entity_id: binary_sensor.fc4d6a1edb36_occupancy
+                  state: "on"
+                - condition: state
+                  entity_id: switch.system_dark_mode
+                  state: "off"
+            - condition: template
+              value_template: >-
+                {{ (as_timestamp(now()) - as_timestamp(state_attr('binary_sensor.0x00158d0001e05856_motion', 'last_triggered'), 0)) < 30 }}
         - condition: state
           entity_id: binary_sensor.tod_day
           state: "on"
@@ -478,6 +494,9 @@
       state: "on"
     - condition: state
       entity_id: switch.system_security_mode
+      state: "off"
+    - condition: state
+      entity_id: switch.kiosk_screen
       state: "off"
   actions:
     - action: rest_command.fully_kiosk_screen_on

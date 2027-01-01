@@ -1,0 +1,161 @@
+# Подтверждённая зона для Telegram-уведомлений.
+# Одна реализация фильтра, независимое состояние для каждого человека.
+- triggers:
+    - trigger: state
+      entity_id: person.vova
+    - trigger: time_pattern
+      seconds: "/30"
+  variables:
+    person_entity: person.vova
+    filter_entity: sensor.vova_confirmed_zone
+  actions: &location_filter_actions
+    - variables:
+        previous: "{{ state_attr(filter_entity, 'tracking') or {} }}"
+        now_ts: "{{ as_timestamp(now()) }}"
+        observation: >-
+          {% set person = states[person_entity] %}
+          {% set source_id = person.attributes.get('source') if person is not none else none %}
+          {% set source = states[source_id] if source_id is not none else none %}
+          {% set source_type = source.attributes.get('source_type') if source is not none else none %}
+          {% set network_home = source_type in ['router', 'bluetooth', 'bluetooth_le']
+            and person.state == 'home' and source.state == 'home' %}
+          {% set gps = source_type == 'gps' and source.state not in ['unknown', 'unavailable'] and person.attributes.get('latitude') == source.attributes.get('latitude')
+            and person.attributes.get('longitude') == source.attributes.get('longitude') %}
+          {{ {'zone': person.state if person is not none and (gps or network_home) else 'unknown',
+              'source': source_id,
+              'sample_at': as_timestamp(source.last_reported, 0) if source is not none else 0,
+              'network_home': network_home,
+              'latitude': (state_attr('zone.home', 'latitude') if network_home else person.attributes.get('latitude') if gps else none) | float(none),
+              'longitude': (state_attr('zone.home', 'longitude') if network_home else person.attributes.get('longitude') if gps else none) | float(none),
+              'accuracy': (0 if network_home else person.attributes.get('gps_accuracy') if gps else none) | float(none)} }}
+    - variables:
+        filter_result: >-
+          {# Состояние фильтра переносится между обновлениями сенсора. #}
+          {% set p = previous if previous is mapping else {} %}
+          {% set ns = namespace(
+            zone=p.get('zone', 'unknown'),
+            latitude=p.get('latitude'), longitude=p.get('longitude'),
+            accuracy=p.get('accuracy', 0), accepted_at=p.get('accepted_at', 0),
+            sample_at=p.get('sample_at', 0), sample_source=p.get('sample_source'),
+            pending_zone=p.get('pending_zone'), pending_since=p.get('pending_since', 0),
+            pending_count=p.get('pending_count', 0), rejected_at=p.get('rejected_at', 0),
+            status=p.get('status', 'waiting')) %}
+          {% set o = observation %}
+          {% set valid = o.zone not in ['unknown', 'unavailable', 'none', '']
+            and o.source is not none and 0 <= now_ts - o.sample_at <= 900
+            and is_number(o.latitude) and is_number(o.longitude)
+            and -90 <= o.latitude <= 90 and -180 <= o.longitude <= 180
+            and (o.network_home or (is_number(o.accuracy) and 0 < o.accuracy <= 150)) %}
+          {% set fresh = o.source != ns.sample_source or o.sample_at > ns.sample_at %}
+          {% if not valid %}
+            {% set ns.status = 'waiting_for_valid_fix' %}
+          {% elif fresh %}
+            {% set ns.sample_at = o.sample_at %}
+            {% set ns.sample_source = o.source %}
+            {% if not o.network_home and o.sample_at <= ns.accepted_at %}
+              {% set ns.status = 'out_of_order' %}
+            {% else %}
+              {# До 180 км/ч с допуском на погрешность координат. #}
+              {% set elapsed = [0, o.sample_at - ns.accepted_at] | max %}
+              {% if ns.rejected_at > 0 and o.sample_at - ns.rejected_at < 900 %}
+                {% set elapsed = [elapsed, ns.rejected_at - ns.accepted_at] | min %}
+              {% endif %}
+              {% set tolerance = [0.15, (o.accuracy + ns.accuracy) / 1000] | max %}
+              {% set plausible = o.network_home or ns.latitude is none or
+                distance(ns.latitude, ns.longitude, o.latitude, o.longitude)
+                <= tolerance + 180 * elapsed / 3600 %}
+              {% if not plausible and ns.zone != 'unknown' %}
+                {% if ns.rejected_at == 0 or o.sample_at - ns.rejected_at >= 900 %}
+                  {% set ns.rejected_at = o.sample_at %}
+                {% endif %}
+                {% set ns.status = 'implausible_jump' %}
+              {% else %}
+                {# Пока нет подтверждённой зоны, можно заменить первую точку. #}
+                {% if not plausible %}
+                  {% set ns.pending_zone = none %}
+                  {% set ns.pending_count = 0 %}
+                {% endif %}
+                {% set ns.latitude = o.latitude %}
+                {% set ns.longitude = o.longitude %}
+                {% set ns.accuracy = o.accuracy %}
+                {% set ns.accepted_at = o.sample_at %}
+                {% set ns.rejected_at = 0 %}
+                {% set ns.status = 'valid' %}
+                {% if o.zone != ns.zone %}
+                  {% if ns.pending_zone == o.zone %}
+                    {% set ns.pending_count = ns.pending_count + 1 %}
+                  {% else %}
+                    {% set ns.pending_zone = o.zone %}
+                    {% set ns.pending_since = now_ts %}
+                    {% set ns.pending_count = 1 %}
+                  {% endif %}
+                {% endif %}
+              {% endif %}
+            {% endif %}
+          {% endif %}
+          {# Подтверждение зоны после двух новых измерений и 60 секунд.
+             Дом по Wi-Fi/пингу подтверждается после 60 секунд без требования двух GPS-точек. #}
+          {% if valid and ns.status == 'valid' and o.zone == ns.pending_zone
+                and (ns.pending_count >= 2 or o.network_home)
+                and now_ts - ns.pending_since >= 60 %}
+            {% set ns.zone = ns.pending_zone %}
+          {% endif %}
+          {% if not valid or ns.status != 'valid' or o.zone == ns.zone
+                or o.zone != ns.pending_zone %}
+            {% set ns.pending_zone = none %}
+            {% set ns.pending_since = 0 %}
+            {% set ns.pending_count = 0 %}
+          {% endif %}
+          {{ {'zone': ns.zone, 'latitude': ns.latitude, 'longitude': ns.longitude,
+            'accuracy': ns.accuracy, 'accepted_at': ns.accepted_at,
+            'sample_at': ns.sample_at, 'sample_source': ns.sample_source,
+            'pending_zone': ns.pending_zone, 'pending_since': ns.pending_since,
+            'pending_count': ns.pending_count, 'rejected_at': ns.rejected_at,
+            'status': ns.status} }}
+  sensor:
+    - name: "Vova Confirmed Zone"
+      unique_id: vova_confirmed_zone
+      default_entity_id: sensor.vova_confirmed_zone
+      icon: mdi:map-marker-check
+      state: "{{ filter_result.zone }}"
+      attributes:
+        person_name: "{{ state_attr(person_entity, 'friendly_name') }}"
+        tracking: "{{ filter_result }}"
+
+- triggers:
+    - trigger: state
+      entity_id: person.sandra
+    - trigger: time_pattern
+      seconds: "/30"
+  variables:
+    person_entity: person.sandra
+    filter_entity: sensor.sandra_confirmed_zone
+  actions: *location_filter_actions
+  sensor:
+    - name: "Sandra Confirmed Zone"
+      unique_id: sandra_confirmed_zone
+      default_entity_id: sensor.sandra_confirmed_zone
+      icon: mdi:map-marker-check
+      state: "{{ filter_result.zone }}"
+      attributes:
+        person_name: "{{ state_attr(person_entity, 'friendly_name') }}"
+        tracking: "{{ filter_result }}"
+
+- triggers:
+    - trigger: state
+      entity_id: person.sasha
+    - trigger: time_pattern
+      seconds: "/30"
+  variables:
+    person_entity: person.sasha
+    filter_entity: sensor.sasha_confirmed_zone
+  actions: *location_filter_actions
+  sensor:
+    - name: "Sasha Confirmed Zone"
+      unique_id: sasha_confirmed_zone
+      default_entity_id: sensor.sasha_confirmed_zone
+      icon: mdi:map-marker-check
+      state: "{{ filter_result.zone }}"
+      attributes:
+        person_name: "{{ state_attr(person_entity, 'friendly_name') }}"
+        tracking: "{{ filter_result }}"

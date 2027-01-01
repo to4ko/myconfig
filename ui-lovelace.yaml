@@ -5401,7 +5401,7 @@ views:
               - type: divider
               - switch.shelly_1pm_led_v
               - type: divider
-              - switch.sonoff_1002736ef7
+              - switch.s60_plug_led_bed_v_relay
               - type: divider
               # - switch.sp111_socket_1_relay
               # - type: divider
@@ -5434,8 +5434,6 @@ views:
               - script.round_led_hs_restart
               - type: divider
               - script.square_led_v_restart
-              - type: divider
-              - script.led_strip_bed_dima_v_restart
               - type: divider
               # - script.light_bar_s_restart
               # - type: divider
@@ -6497,7 +6495,21 @@ views:
                 'checking': 'проверка…', 'unavailable': '**нет доступа**',
                 'unknown': 'путь неизвестен', 'stale': 'устарело'
               } -%}
-              {%- set proxy_labels = {'138.124.115.60': 'Aeza', '46.29.236.15': 'ZTV'} -%}
+              {%- set proxy_labels = {'138.124.115.60': 'Aeza DE', '46.29.236.15': 'ZTV', '45.83.26.251': 'Aeza SWE'} -%}
+              {%- set web = 'sensor.unifi_webrtc_home' -%}
+              {%- set web_updated = as_timestamp(state_attr(web, 'updated'), 0) -%}
+              {%- set web_fresh = web_updated > 0 and as_timestamp(now()) - web_updated <= 180 -%}
+              {%- set web_status = state_attr(web, 'status') or 'unknown' -%}
+              {%- set web_route = states(web) -%}
+              {%- set web_labels = {'healthy': 'ok', 'degraded': 'нестабильно', 'unavailable': 'нет доступа', 'unknown': 'неизвестно', 'checking': 'проверка…'} -%}
+              {%- set web_name = {'wan1': 'WAN1', 'wan2': 'WAN2', 'ztv': 'ZTV', 'aeza': 'Aeza'}.get(web_route, '—') -%}
+              {%- set web_display = web_name ~ ' / ' ~ web_labels.get(web_status, 'неизвестно') if web_fresh else '**нет свежих данных**' -%}
+              {%- set web_reason = state_attr(web, 'last_switch_reason') if web_status == 'healthy' else state_attr(web, 'reason') -%}
+              {%- set aeza = 'sensor.unifi_aeza_wan' -%}
+              {%- set aeza_updated = as_timestamp(state_attr(aeza, 'updated'), 0) -%}
+              {%- set aeza_fresh = aeza_updated > 0 and as_timestamp(now()) - aeza_updated <= 180 -%}
+              {%- set aeza_name = {'wan1': 'WAN1', 'wan2': 'WAN2'}.get(states(aeza), '—') -%}
+              {%- set aeza_display = aeza_name ~ ' / ' ~ web_labels.get(state_attr(aeza, 'status'), 'неизвестно') if aeza_fresh else '**нет свежих данных**' -%}
               {%- set ns = namespace(rows=[], lan_error='') -%}
               {%- for key in sites | map(attribute=0) -%}
               {%- set s = 'sensor.unifi_cloud_' ~ key -%}
@@ -6515,6 +6527,7 @@ views:
               {%- set data = 'нет данных' -%}
               {%- endif -%}
               {%- set update_status = state_attr(s, 'update_status') -%}
+              {%- set mqtt_proxy = proxy_labels.get(state_attr(s, 'mqtt_proxy'), '—') if fresh == 'on' and st == 'connected' else '—' -%}
               {%- set proxy_ip = state_attr(s, 'update_proxy') -%}
               {%- set proxy = proxy_labels.get(proxy_ip, '—') if fresh == 'on' and update_status == 'available' else '—' -%}
               {%- if fresh != 'on' -%}
@@ -6543,13 +6556,18 @@ views:
               {%- set data_txt = ('**' ~ data ~ '**') if data != 'ok' else data -%}
               {%- set link_txt = ('**' ~ link ~ '**') if link != 'ok' else link -%}
               {%- set rule_out = ('**' ~ rule_txt ~ '**') if rule_txt not in ['ok', 'not needed'] else rule_txt -%}
-              {%- set ns.rows = ns.rows + [(st_txt, route, updates, proxy, lan, rule_out, data_txt, link_txt)] -%}
+              {%- set ns.rows = ns.rows + [(st_txt, route, mqtt_proxy, updates, proxy, lan, rule_out, data_txt, link_txt)] -%}
               {%- endfor -%}
               | Показатель |{% for site in sites | map(attribute=1) %} <center>{{ site | e }}</center> |{% endfor %}
               |:---|:---:|:---:|:---:|:---:|
-              {% for label in ['Облако', 'Маршрут облака', 'Обновления', 'Прокси обновлений', 'LAN-прокси', 'Правило', 'Данные', 'Связь'] -%}
+              {% for label in ['Облако', 'Маршрут облака', 'Прокси облака', 'Обновления', 'Прокси обновлений', 'LAN-прокси', 'Правило', 'Данные', 'Связь'] -%}
               | {{ label }} | {{ ns.rows | map(attribute=loop.index0) | join(' | ') }} |
               {% endfor -%}
+              | WebRTC (LAN) | {{ web_display }} | — | — | — |
+              | Aeza DE (WAN) | {{ aeza_display }} | — | — | — |
+              {% if web_fresh and web_reason %}
+              **WebRTC (LAN)** — {{ web_reason | e }}{% if state_attr(web, 'client_networks') %} ({{ state_attr(web, 'client_networks') | count }} сети){% endif %}
+              {% endif %}
               {% if ns.lan_error %}
               **LAN-прокси (Дом)** — {{ ns.lan_error | e }}
               {% endif %}
@@ -6620,6 +6638,9 @@ views:
         cards:
           - type: entities
             entities:
+              - sensor.routerapi_balance_delta_7d
+              - sensor.routerapi_balance
+              - type: divider
               - sensor.deepseek_balance_change_7d
               - sensor.deepseek_balance_usd
               - sensor.deepseek_days_remaining
@@ -6685,13 +6706,20 @@ views:
             entities:
               - entity: sensor.plex_12
                 name: Plex Streams
-              - entity: sensor.ms02_cpu_temp
-                name: ms02 CPU T
-              - entity: sensor.ms02_cpu_temp_10m
-                name: ms02 CPU T 10min
-              - entity: sensor.ms02_cpu_load_10m
-                name: ms02 CPU Load 10min
-
+              - entity: sensor.plex_downloads
+                name: Plex Downloads
+              - entity: sensor.plex_conversions
+                name: Plex Conversions
+          - type: entities
+            entities:
+              - sensor.ms01a_cpu_temp_10m
+              - sensor.ms01a_cpu_load_10m
+              - type: divider
+              - sensor.ms01b_cpu_temp_10m
+              - sensor.ms01b_cpu_load_10m
+              - type: divider
+              - sensor.ms02_cpu_temp_10m
+              - sensor.ms02_cpu_load_10m
           - type: entities
             entities:
               - entity: binary_sensor.googlevideo_com
@@ -6761,16 +6789,7 @@ views:
           - entity: binary_sensor.582d34609552_motion
             name: BT Qingping
             secondary_info: last-changed
-      - type: entities
-        entities:
-          - sensor.ms01a_cpu_temp_10m
-          - sensor.ms01a_cpu_load_10m
-          - type: divider
-          - sensor.ms01b_cpu_temp_10m
-          - sensor.ms01b_cpu_load_10m
-          - type: divider
-          - sensor.ms02_cpu_temp_10m
-          - sensor.ms02_cpu_load_10m
+
       - type: entities
         entities:
           - switch.649e316fea46_switch

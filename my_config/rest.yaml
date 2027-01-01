@@ -86,6 +86,21 @@
           - items
           - new
 
+  - resource: "https://unifi3.to4ko.ru/api/suspects"
+    headers:
+      X-Site-Token: !secret proxy3_sites_token
+    scan_interval: 900
+    timeout: 30
+    sensor:
+      - name: proxy3_suspects
+        unique_id: proxy3_suspects
+        icon: mdi:account-alert
+        availability: "{{ value_json is mapping and value_json.ips is defined }}"
+        value_template: "{{ value_json.ips }}"
+        json_attributes:
+          - items
+          - new
+
   - resource: "https://api.deepseek.com/user/balance"
     headers:
       Authorization: !secret deepseek_api_key
@@ -102,3 +117,71 @@
              and value_json.balance_infos | selectattr('currency', 'eq', 'USD') | list | count > 0 }}
         value_template: >-
           {{ (value_json.balance_infos | selectattr('currency', 'eq', 'USD') | list | first | default({})).get('total_balance') | float(0) }}
+
+  - resource: "http://192.168.1.47:32400/activities"
+    headers:
+      Accept: application/json
+    scan_interval: 15
+    timeout: 5
+    sensor:
+      - name: Plex Downloads
+        unique_id: plex_downloads
+        icon: mdi:download
+        unit_of_measurement: ea
+        availability: >-
+          {{ value_json is mapping and value_json.MediaContainer is mapping
+             and value_json.MediaContainer.size is defined }}
+        value_template: >-
+          {{ value_json.MediaContainer.Activity | default([])
+             | selectattr('type', 'eq', 'media.download') | list | count }}
+        json_attributes_path: "$.MediaContainer"
+        json_attributes:
+          - Activity
+
+  - resource: "http://192.168.1.47:32400/transcode/sessions"
+    headers:
+      Accept: application/json
+    scan_interval: 15
+    timeout: 5
+    sensor:
+      - name: Plex Conversions
+        unique_id: plex_conversions
+        icon: mdi:file-video-outline
+        unit_of_measurement: ea
+        availability: >-
+          {{ value_json is mapping and value_json.MediaContainer is mapping
+             and value_json.MediaContainer.size is defined }}
+        value_template: >-
+          {{ value_json.MediaContainer.TranscodeSession | default([])
+             | selectattr('context', 'eq', 'static')
+             | selectattr('complete', 'eq', false)
+             | selectattr('error', 'eq', false) | list | count }}
+
+  - resource: "https://routerapi.ru/api/v1/key"
+    headers:
+      Authorization: !secret routerapi_bearer
+    scan_interval: 300
+    timeout: 20
+    sensor:
+      - name: RouterAPI Balance
+        unique_id: routerapi_balance
+        icon: mdi:cash-multiple
+        device_class: monetary
+        state_class: total
+        unit_of_measurement: "₽"
+        availability: >-
+          {{ value_json is mapping and value_json.balance is number }}
+        value_template: >-
+          {{ value_json.balance | float(0) | round(2) }}
+        json_attributes_path: "$.data"
+        json_attributes:
+          - label
+          - limit
+          - limit_reset
+          - limit_remaining
+          - usage
+          - usage_daily
+          - usage_weekly
+          - usage_monthly
+          - is_free_tier
+          - total_deposited

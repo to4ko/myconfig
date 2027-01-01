@@ -41,21 +41,196 @@
 
   washing_machine_state:
     alias: Washing Machine State
+    mode: queued
+    max: 20
     sequence:
-      - action: input_select.select_option
-        data:
-          entity_id: input_select.washer_state
-          option: >
-            {% if is_state('binary_sensor.washer_b','on') and is_state('binary_sensor.a4c138833042_contact','off')%}
-            Washing
-            {% elif is_state('binary_sensor.washer_b','off') and is_state('binary_sensor.a4c138833042_contact','off')%}
-            Drying
-            {% elif is_state('binary_sensor.washer_b','off') and is_state('binary_sensor.a4c138833042_contact','on')%}
-            Idle
+      - variables:
+          event: "{{ washer_event | default('recover') }}"
+          previous: "{{ states('input_select.washer_state') }}"
+          esp_online: "{{ is_state('binary_sensor.esp32_washer_b_status', 'on') }}"
+          power_known: "{{ is_number(states('sensor.shelly_pm_b_power')) }}"
+          start_time: "{{ states('input_number.washer_start') | int(0) }}"
+          esp_start: >-
+            {% set dt = strptime(states('sensor.esp32_washer_b_last_wash_started'), '%Y-%m-%d %H:%M:%S', none) %}
+            {{ as_timestamp(dt.replace(tzinfo=now().tzinfo), 0) | int(0) if dt is not none else 0 }}
+      - variables:
+          esp_running: "{{ esp_online and is_state('binary_sensor.esp32_washer_b_program_running_derived', 'on') }}"
+          esp_finished: "{{ esp_online and is_state('sensor.esp32_washer_b_status', 'Finished') }}"
+          same_cycle: "{{ esp_online and esp_start > 0 and (esp_start - start_time) | abs < 120 }}"
+          power_running: "{{ power_known and is_state('binary_sensor.washer_b', 'on') }}"
+          power_stopped: "{{ power_known and is_state('binary_sensor.washer_b', 'off') and states('sensor.shelly_pm_b_power') | float(0) <= 5 }}"
+          door_issue: "{{ is_state('input_boolean.washer_door_issue', 'on') }}"
+      - variables:
+          esp_stopped: >-
+            {{ same_cycle and not esp_running and is_state('sensor.esp32_washer_b_status', 'Stopped/Ready')
+               and states('sensor.esp32_washer_b_door') in ['Closed, unlocked', 'Open'] }}
+      - variables:
+          door_open: >-
+            {{ (not door_issue and is_state('binary_sensor.a4c138833042_contact', 'on'))
+               or (same_cycle and is_state('sensor.esp32_washer_b_door', 'Open')) }}
+          door_closed: >-
+            {{ is_state('binary_sensor.a4c138833042_contact', 'off')
+               or (same_cycle and states('sensor.esp32_washer_b_door') in ['Closed, unlocked', 'Closed, locked']) }}
+      - variables:
+          transition: >-
+            {# An explicit ESP finish frame is stronger than Shelly's five-minute delay. #}
+            {% if previous in ['Washing', 'Pause'] and (event == 'finish_esp' or (esp_finished and same_cycle)) %}
+              finish
+            {% elif previous == 'Drying' and not esp_running and (event == 'door' or door_open) %}
+              idle
+            {% elif previous in ['Idle', 'Drying'] and event == 'start' and (esp_running or power_running) %}
+              start
+            {% elif event == 'pause' and previous == 'Washing' and (not esp_running or door_open) %}
+              pause
+            {% elif event == 'resume' and previous == 'Pause' %}
+              resume
+            {% elif event == 'finish_power' and previous in ['Washing', 'Pause'] and power_stopped and not esp_running and (door_closed or door_issue) and not door_open %}
+              finish
+            {% elif event == 'door_timeout' and previous in ['Washing', 'Pause'] and power_stopped and not esp_running and door_open %}
+              idle
+            {% elif event == 'recover' and states('sensor.ha_uptime') | int(0) > 5 %}
+              {% if previous == 'Idle' and (esp_running or (power_running and not door_open and states('sensor.shelly_pm_b_power') | float(0) > 5)) %}
+                start
+              {% elif previous == 'Drying' and ((esp_running and not same_cycle) or (not esp_online and power_running and not door_open and states('sensor.shelly_pm_b_power') | float(0) > 5)) %}
+                start
+              {% elif previous == 'Pause' and (esp_running or (power_running and door_closed and not door_open and states('sensor.shelly_pm_b_power') | float(0) > 5)) %}
+                resume
+              {% elif previous == 'Washing' and not esp_running and (power_stopped or (esp_stopped and not power_running)) and (door_closed or door_open or door_issue) %}
+                finish
+              {% elif previous == 'Drying' and not esp_running and door_closed and is_state('timer.washing_machine_door', 'idle') %}
+                reminder
+              {% else %}
+                keep
+              {% endif %}
             {% else %}
-            Idle
-            {%endif%}
- 
+              keep
+            {% endif %}
+      - choose:
+          - conditions: "{{ transition == 'start' }}"
+            sequence:
+              - action: input_number.set_value
+                data:
+                  entity_id: input_number.washer_start
+                  value: "{{ esp_start if esp_running and esp_start > start_time and esp_start <= as_timestamp(now()) else as_timestamp(now()) | int(0) }}"
+              - action: input_select.select_option
+                data:
+                  entity_id: input_select.washer_state
+                  option: Washing
+              - action: timer.cancel
+                entity_id: timer.washing_machine_door, timer.washer_working
+              - action: timer.start
+                entity_id: timer.washer_working
+              - action: notify.send_message
+                data:
+                  entity_id: notify.telegram_dima
+                  message: "\U000023F3 Стирка начата!"
+          - conditions: "{{ transition == 'finish' }}"
+            sequence:
+              - action: input_select.select_option
+                data:
+                  entity_id: input_select.washer_state
+                  option: Drying
+              - action: timer.cancel
+                entity_id: timer.washing_machine_door, timer.washer_working
+              - if:
+                  - condition: template
+                    value_template: "{{ door_open and not esp_running }}"
+                then:
+                  - action: input_select.select_option
+                    data:
+                      entity_id: input_select.washer_state
+                      option: Idle
+                  - action: input_boolean.turn_off
+                    entity_id: input_boolean.washer_door_issue
+                else:
+                  - action: timer.start
+                    entity_id: timer.washing_machine_door
+              - condition: template
+                value_template: "{{ not door_issue or event == 'finish_esp' or esp_finished or esp_stopped }}"
+              - action: counter.increment
+                entity_id: counter.washing_machine_runs
+              - action: input_number.set_value
+                data:
+                  entity_id: input_number.washer_b_run_time
+                  value: "{{ (states('input_number.washer_b_run_time') | float(0) + (((as_timestamp(now())| int(0) - states('input_number.washer_start')| int(0)) / 60 )| round(0, 'common') / 60))|round(2, 'common') }}"
+              - action: input_number.set_value
+                data:
+                  entity_id: input_number.washing_gel_usage
+                  value: >
+                    {% set a = ((as_timestamp(now())| int(0) - states('input_number.washer_start')| int(0)) / 60 )| round(0, 'common')|int(0) %}
+                    {% set k = (0.02 if 20 < a < 35 else 0.04) | float(0) %}
+                    {{ states('input_number.washing_gel_usage')|float(0) + (0 if a <20 else k)|float(0) }}
+              - action: notify.send_message
+                data:
+                  entity_id: notify.telegram_dima
+                  message: "\U0000231B Стирка завершена! Время стирки составило {{((as_timestamp(now())| int(0) - states('input_number.washer_start')| int(0)) / 60 )| round(0, 'common') }}мин."
+              - condition: state
+                entity_id: input_select.washer_state
+                state: "Drying"
+              - condition: template
+                value_template: "{{ not door_open }}"
+              - condition: state
+                entity_id: binary_sensor.tod_day
+                state: "on"
+              - condition: state
+                entity_id: switch.system_dark_mode
+                state: "off"
+              - action: media_player.volume_set
+                data:
+                  entity_id: media_player.yandex_k
+                  volume_level: '{{states("input_number.main_volume")|float(0)}}'
+              - action: media_player.play_media
+                data:
+                  media_content_type: "{{ states('input_select.alice_mode') }}"
+                  entity_id: media_player.yandex_k
+                  media_content_id: "Ст+ирка завершен+а! В+ытащите бель+ё пож+алуста!"
+          - conditions: "{{ transition == 'idle' }}"
+            sequence:
+              - action: input_select.select_option
+                data:
+                  entity_id: input_select.washer_state
+                  option: Idle
+              - action: timer.cancel
+                entity_id: timer.washing_machine_door, timer.washer_working
+              - action: input_boolean.turn_off
+                entity_id: input_boolean.washer_door_issue
+              - action: notify.send_message
+                data:
+                  entity_id: notify.telegram_dima
+                  message: "{{'\U00002705'}} Дверца стиральной машинки открыта!"
+          - conditions: "{{ transition == 'pause' }}"
+            sequence:
+              - action: input_select.select_option
+                data:
+                  entity_id: input_select.washer_state
+                  option: Pause
+              - action: input_boolean.turn_off
+                entity_id: input_boolean.washer_drying
+              - action: timer.cancel
+                entity_id: timer.washer_working
+              - action: notify.send_message
+                data:
+                  entity_id: notify.telegram_dima
+                  message: "\U000023F3 Стирка приостановлена"
+          - conditions: "{{ transition == 'resume' }}"
+            sequence:
+              - action: input_select.select_option
+                data:
+                  entity_id: input_select.washer_state
+                  option: Washing
+              - action: timer.cancel
+                entity_id: timer.washer_working
+              - action: timer.start
+                entity_id: timer.washer_working
+              - action: notify.send_message
+                data:
+                  entity_id: notify.telegram_dima
+                  message: "\U000023F3 Стирка продолжена"
+          - conditions: "{{ transition == 'reminder' }}"
+            sequence:
+              - action: timer.start
+                entity_id: timer.washing_machine_door
+
   washer_timer_on:
     alias: Washer Timer On
     sequence:

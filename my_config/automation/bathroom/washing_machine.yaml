@@ -13,6 +13,10 @@
       entity_id: binary_sensor.washer_b
       from: "off"
       to: "on"
+    - trigger: state
+      entity_id: binary_sensor.esp32_washer_b_program_running_derived
+      from: "off"
+      to: "on"
   conditions:
     - condition: numeric_state
       entity_id: sensor.ha_uptime
@@ -23,22 +27,9 @@
         - "Idle"
         - "Drying"
   actions:
-    - action: input_number.set_value
+    - action: script.washing_machine_state
       data:
-        entity_id: input_number.washer_start
-        value: "{{as_timestamp (now())|int(0)}}"
-    - action: timer.cancel
-      entity_id: timer.washer_working
-    - action: timer.start
-      entity_id: timer.washer_working
-    - action: input_select.select_option
-      data:
-        entity_id: input_select.washer_state
-        option: Washing
-    - action: notify.send_message
-      data:
-        entity_id: notify.telegram_dima
-        message: "\U000023F3 Стирка начата!"
+        washer_event: start
 
 # ##################################
 # Bathroom - Washing Machine sensors issue
@@ -73,7 +64,14 @@
   triggers:
     - trigger: state
       entity_id: binary_sensor.a4c138833042_contact
+      from: "off"
       to: "on"
+    - trigger: state
+      entity_id: sensor.esp32_washer_b_door
+      from:
+        - "Closed, unlocked"
+        - "Closed, locked"
+      to: "Open"
   conditions:
     - condition: state
       entity_id: input_select.washer_state
@@ -83,19 +81,9 @@
       entity_id: sensor.washing_machine_stopwatch
       below: 21
   actions:
-    - action: input_select.select_option
+    - action: script.washing_machine_state
       data:
-        entity_id: input_select.washer_state
-        option: Pause
-    - action: input_boolean.turn_off
-      data:
-        entity_id: input_boolean.washer_drying
-    - action: timer.cancel
-      entity_id: timer.washer_working
-    - action: notify.send_message
-      data:
-        entity_id: notify.telegram_dima
-        message: "\U000023F3 Стирка приостановлена"
+        washer_event: pause
 
 # ##################################
 # Bathroom - Washing Machine Pause - Hatch Close
@@ -105,24 +93,22 @@
   triggers:
     - trigger: state
       entity_id: binary_sensor.a4c138833042_contact
+      from: "on"
       to: "off"
+    - trigger: state
+      entity_id: sensor.esp32_washer_b_door
+      from: "Open"
+      to:
+        - "Closed, unlocked"
+        - "Closed, locked"
   conditions:
     - condition: state
       entity_id: input_select.washer_state
       state: "Pause"
   actions:
-    - action: input_select.select_option
+    - action: script.washing_machine_state
       data:
-        entity_id: input_select.washer_state
-        option: Washing
-    - action: timer.cancel
-      entity_id: timer.washer_working
-    - action: timer.start
-      entity_id: timer.washer_working
-    - action: notify.send_message
-      data:
-        entity_id: notify.telegram_dima
-        message: "\U000023F3 Стирка продолжена"
+        washer_event: resume
 
 # ##################################
 # Bathroom - Washing Machine Drying
@@ -130,80 +116,29 @@
 - alias: bathroom_washing_machine_drying
   id: bathroom_washing_machine_drying
   initial_state: true
+  mode: queued
   triggers:
     - trigger: state
       entity_id: binary_sensor.washer_b
       to: "off"
       from: "on"
+      id: finish_power
+    - trigger: state
+      entity_id: sensor.esp32_washer_b_status
+      to: "Finished"
+      id: finish_esp
+  conditions:
+    - condition: state
+      entity_id: input_select.washer_state
+      state:
+        - "Washing"
+        - "Pause"
+    - condition: template
+      value_template: "{{ trigger.id == 'finish_power' or trigger.from_state is not none and trigger.from_state.state not in ['unknown', 'unavailable'] }}"
   actions:
-    - choose:
-        - conditions:
-            - condition: state
-              entity_id: binary_sensor.a4c138833042_contact
-              state: "off"
-            - condition: state
-              entity_id: input_select.washer_state
-              state:
-                - "Washing"
-                - "Pause"
-            - condition: state
-              entity_id: input_boolean.washer_door_issue
-              state: "off"
-          sequence:
-            - action: timer.cancel
-              entity_id: timer.washing_machine_door, timer.washer_working
-            - action: timer.start
-              entity_id: timer.washing_machine_door
-            - action: input_select.select_option
-              data:
-                entity_id: input_select.washer_state
-                option: Drying
-            - action: counter.increment
-              entity_id: counter.washing_machine_runs
-            - action: input_number.set_value
-              data:
-                entity_id: input_number.washer_b_run_time
-                value: "{{ (states('input_number.washer_b_run_time') | float(0) + (((as_timestamp(now())| int(0) - states('input_number.washer_start')| int(0)) / 60 )| round(0, 'common') / 60))|round(2, 'common') }}"
-            - action: input_number.set_value
-              data:
-                entity_id: input_number.washing_gel_usage
-                value: >
-                  {% set a = ((as_timestamp(now())| int(0) - states('input_number.washer_start')| int(0)) / 60 )| round(0, 'common')|int(0) %}
-                  {% set k = (0.02 if 20 < a < 35 else 0.04) | float(0) %}
-                  {{ states('input_number.washing_gel_usage')|float(0) + (0 if a <20 else k)|float(0) }}
-            - action: notify.send_message
-              data:
-                entity_id: notify.telegram_dima
-                message: "\U0000231B Стирка завершена! Время стирки составило {{((as_timestamp(now())| int(0) - states('input_number.washer_start')| int(0)) / 60 )| round(0, 'common') }}мин."
-            - condition: state
-              entity_id: binary_sensor.tod_day
-              state: "on"
-            - condition: state
-              entity_id: switch.system_dark_mode
-              state: "off"
-            - action: media_player.volume_set
-              data:
-                entity_id: media_player.yandex_k
-                volume_level: '{{states("input_number.main_volume")|float(0)}}'
-            - action: media_player.play_media
-              data:
-                media_content_type: "{{ states('input_select.alice_mode') }}"
-                entity_id: media_player.yandex_k
-                media_content_id: "Ст+ирка завершен+а! В+ытащите бель+ё пож+алуста!"
-
-        - conditions:
-            - condition: state
-              entity_id: input_boolean.washer_door_issue
-              state: "on"
-          sequence:
-            - action: input_select.select_option
-              data:
-                entity_id: input_select.washer_state
-                option: Drying
-            - action: timer.cancel
-              entity_id: timer.washing_machine_door
-            - action: timer.start
-              entity_id: timer.washing_machine_door
+    - action: script.washing_machine_state
+      data:
+        washer_event: "{{ trigger.id }}"
 
 # ##################################
 # Bathroom - Washing Machine Extract
@@ -336,9 +271,14 @@
     - condition: state
       entity_id: input_select.washer_state
       state: "Drying"
-    - condition: state
-      entity_id: binary_sensor.a4c138833042_contact
-      state: "off"
+    - condition: template
+      value_template: >-
+        {% set dt = strptime(states('sensor.esp32_washer_b_last_wash_started'), '%Y-%m-%d %H:%M:%S', none) %}
+        {% set esp_start = as_timestamp(dt.replace(tzinfo=now().tzinfo), 0) | int(0) if dt is not none else 0 %}
+        {% set same_cycle = is_state('binary_sensor.esp32_washer_b_status', 'on') and esp_start > 0 and (esp_start - states('input_number.washer_start') | int(0)) | abs < 120 %}
+        {% set external_open = is_state('binary_sensor.a4c138833042_contact', 'on') and is_state('input_boolean.washer_door_issue', 'off') %}
+        {% set esp_open = same_cycle and is_state('sensor.esp32_washer_b_door', 'Open') %}
+        {{ not external_open and not esp_open and (is_state('binary_sensor.a4c138833042_contact', 'off') or (same_cycle and states('sensor.esp32_washer_b_door') in ['Closed, unlocked', 'Closed, locked'])) }}
   actions:
     - action: notify.send_message
       data:
@@ -387,13 +327,18 @@
     - condition: state
       entity_id: input_select.washer_state
       state: "Drying"
-    - condition: state
-      entity_id: binary_sensor.a4c138833042_contact
-      state: "off"
+    - condition: template
+      value_template: >-
+        {% set dt = strptime(states('sensor.esp32_washer_b_last_wash_started'), '%Y-%m-%d %H:%M:%S', none) %}
+        {% set esp_start = as_timestamp(dt.replace(tzinfo=now().tzinfo), 0) | int(0) if dt is not none else 0 %}
+        {% set same_cycle = is_state('binary_sensor.esp32_washer_b_status', 'on') and esp_start > 0 and (esp_start - states('input_number.washer_start') | int(0)) | abs < 120 %}
+        {% set external_open = is_state('binary_sensor.a4c138833042_contact', 'on') and is_state('input_boolean.washer_door_issue', 'off') %}
+        {% set esp_open = same_cycle and is_state('sensor.esp32_washer_b_door', 'Open') %}
+        {{ not external_open and not esp_open and (is_state('binary_sensor.a4c138833042_contact', 'off') or (same_cycle and states('sensor.esp32_washer_b_door') in ['Closed, unlocked', 'Closed, locked'])) }}
     - condition: template
       value_template: "{{(as_timestamp(now())-as_timestamp(state_attr('automation.bathroom_washing_machine_ready_notification', 'last_triggered'),0)|int(0)) > 30*60 }}"
     - condition: template
-      value_template: "{{(as_timestamp(now())-as_timestamp(state_attr('automation.bathroom_washing_machine_drying', 'last_triggered'),0)|int(0)) > 30*60 }}"
+      value_template: "{{ (now() - states.input_select.washer_state.last_changed).total_seconds() > 30*60 }}"
     # - condition: template
     #   value_template: "{{ is_state_attr(this.entity_id, 'current',0) }}"
   actions:
@@ -417,31 +362,26 @@
 - alias: bathroom_washing_machine_open_door_after_washing_stop
   id: bathroom_washing_machine_open_door_after_washing_stop
   initial_state: true
+  mode: queued
   triggers:
     - trigger: state
       entity_id: binary_sensor.a4c138833042_contact
       to: "on"
       from: "off"
+    - trigger: state
+      entity_id: sensor.esp32_washer_b_door
+      from:
+        - "Closed, unlocked"
+        - "Closed, locked"
+      to: "Open"
   conditions:
-    - condition: numeric_state
-      entity_id: sensor.ha_uptime
-      above: 0
     - condition: state
       entity_id: input_select.washer_state
       state: "Drying"
   actions:
-    - action: notify.send_message
+    - action: script.washing_machine_state
       data:
-        entity_id: notify.telegram_dima
-        message: "{{'\U00002705'}} Дверца стиральной машинки открыта!"
-    - action: timer.cancel
-      entity_id: timer.washing_machine_door, timer.washing_machine_door
-    - action: input_boolean.turn_off
-      entity_id: input_boolean.washer_door_issue
-    - action: input_select.select_option
-      data:
-        entity_id: input_select.washer_state
-        option: Idle
+        washer_event: door
 
 ##################################
 # Bathroom - Washing Machine Door Issue Flag reset
@@ -476,12 +416,20 @@
       to: "on"
       for:
         minutes: 30
-  # condition:
-  #   - condition: state
-  #     entity_id: input_select.washer_state
-  #     state: 'Washing'
+      id: door_timeout
+    - trigger: time_pattern
+      minutes: "/1"
+      id: recover
+  conditions:
+    - condition: numeric_state
+      entity_id: sensor.ha_uptime
+      above: 5
+    - condition: template
+      value_template: >-
+        {{ not is_state('input_select.washer_state', 'Idle')
+           or is_state('binary_sensor.washer_b', 'on')
+           or is_state('binary_sensor.esp32_washer_b_program_running_derived', 'on') }}
   actions:
-    - action: input_select.select_option
+    - action: script.washing_machine_state
       data:
-        entity_id: input_select.washer_state
-        option: Idle
+        washer_event: "{{ trigger.id }}"

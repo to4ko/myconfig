@@ -99,11 +99,19 @@
   max_exceeded: silent
   triggers:
     - trigger: state
-      entity_id: person.sandra, person.vova, person.sasha
-      to:
+      entity_id:
+        - sensor.sandra_confirmed_zone
+        - sensor.vova_confirmed_zone
+        - sensor.sasha_confirmed_zone
+      not_from:
+        - unknown
+        - unavailable
+      not_to:
+        - unknown
+        - unavailable
   conditions:
     - condition: template
-      value_template: "{{ trigger.from_state.state != trigger.to_state.state }}"
+      value_template: "{{ trigger.from_state is not none and trigger.to_state is not none and trigger.from_state.state != trigger.to_state.state }}"
   actions:
     - action: notify.send_message
       data:
@@ -111,7 +119,7 @@
         message: >-
           {%- set from = trigger.from_state.state |replace('_',' ') | title %}
           {%- set to = trigger.to_state.state |replace('_',' ') | title %}
-          {%- set person = trigger.to_state.attributes.friendly_name %}
+          {%- set person = trigger.to_state.attributes.person_name %}
           {%- if from == 'Not Home' %}
             {%- set event = 'прибыл' %}
           {%- elif to == 'Not Home' %}

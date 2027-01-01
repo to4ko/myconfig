@@ -1,22 +1,4 @@
   - sensor:
-    - name: "DeepSeek Days Remaining"
-      unique_id: deepseek_days_remaining
-      unit_of_measurement: "days"
-      state: >
-        {% set balance = states('sensor.deepseek_balance_usd') | float(0) %}
-        {% set change_7d = states('sensor.deepseek_balance_change_7d') | float(0) %}
-        
-        {% if change_7d >= 0 %}
-          unknown
-        {% else %}
-          {% set daily_cost = (-change_7d) / 7 %}
-          {% if daily_cost > 0 %}
-            {{ (balance / daily_cost) | round(1) }}
-          {% else %}
-            unknown
-          {% endif %}
-        {% endif %}
-      icon: mdi:calendar-clock
 
     # - name: Bus 22 to Work
     #   state: "{{state_attr('sensor.bus_to_work','22')[0]}}"
@@ -532,26 +514,32 @@
 
     - name: Abs Humidity B
       unique_id: abs_humidity_b
+      availability: >-
+        {{ is_number(states('sensor.0x00158d00020d7c3a_humidity')) and
+           is_number(states('sensor.0x00158d00020d7c3a_temperature')) }}
       state: >-
-        {% set h, t = states('sensor.0x00158d00020d7c3a_humidity') | float(0), states('sensor.0x00158d00020d7c3a_temperature')|float(0) %}
-        {% if not h or t == 'unknown' -%}
-        'unknown'
-        {%- else %}
-        {% set t = t | float(0) %}
-        {{ (h*6.112*2.1674*e**((t*17.67)/(t+243.5))/(t+273.15))|round(2, 'common') }}
+        {% set h = states('sensor.0x00158d00020d7c3a_humidity') | float(none) %}
+        {% set t = states('sensor.0x00158d00020d7c3a_temperature') | float(none) %}
+        {% if is_number(h) and is_number(t) %}
+          {{ (h*6.112*2.1674*e**((t*17.67)/(t+243.5))/(t+273.15))|round(2, 'common') }}
+        {% else %}
+          {{ none }}
         {% endif %}
       unit_of_measurement: "g/m³"
       icon: mdi:water-percent
 
     - name: Abs Humidity H
       unique_id: abs_humidity_h
+      availability: >-
+        {{ is_number(states('sensor.humidity_average')) and
+           is_number(states('sensor.temperature_average')) }}
       state: >-
-        {% set h, t = states('sensor.humidity_average') | float(0), states('sensor.temperature_average')|float(0) %}
-        {% if not h or t == 'unknown' -%}
-        'unknown'
-        {%- else %}
-        {% set t = t | float(0) %}
-        {{ (h*6.112*2.1674*e**((t*17.67)/(t+243.5))/(t+273.15))|round(2, 'common') }}
+        {% set h = states('sensor.humidity_average') | float(none) %}
+        {% set t = states('sensor.temperature_average') | float(none) %}
+        {% if is_number(h) and is_number(t) %}
+          {{ (h*6.112*2.1674*e**((t*17.67)/(t+243.5))/(t+273.15))|round(2, 'common') }}
+        {% else %}
+          {{ none }}
         {% endif %}
       unit_of_measurement: "g/m³"
       icon: mdi:water-percent
@@ -630,3 +618,119 @@
       - name: Viomi Blues Pro 1200g Fault Code
         unique_id: viomi_blues_pro_1200g_fault_code
         state: "{{state_attr('button.yunmi_s20_2842_info','statistics.fault')}}"
+
+  - triggers:
+      - trigger: state
+        entity_id: sensor.deepseek_balance_usd
+        to: null
+      - trigger: time_pattern
+        minutes: "/1"
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+    actions:
+      - variables:
+          balance: "{{ states('sensor.deepseek_balance_usd') | float(none) }}"
+          previous_balance: "{{ state_attr('sensor.deepseek_days_remaining', 'last_balance_usd') }}"
+          previous_samples: "{{ state_attr('sensor.deepseek_days_remaining', 'spending_samples') }}"
+          previous_rate: "{{ state_attr('sensor.deepseek_days_remaining', 'daily_cost_usd') }}"
+          timestamp: "{{ as_timestamp(now()) | int }}"
+      - variables:
+          # One-time initialization from the recorder on 2026-12-28.
+          # The bootstrap expires after 36 hours from the latest recorded expense.
+          samples: >-
+            {% if previous_samples is not none %}
+              {{ previous_samples }}
+            {% elif timestamp <= 1798593296 %}
+              {{ [[1797867862,0.21],[1797871462,0.08],[1797929062,0.02],[1797932662,0.01],[1798130663,0.15],[1798134263,0.03],[1798137863,0.01],[1798141463,0.01],[1798181064,0.08],[1798209864,0.07],[1798227864,0.08],[1798228773,0.1],[1798232374,0.17],[1798271978,0.02],[1798275578,0.05],[1798290359,0.13],[1798293959,0.07],[1798301159,0.21],[1798308359,0.08],[1798315559,0.2],[1798319159,0.23],[1798463696,0.01]] }}
+            {% else %}
+              {{ [] }}
+            {% endif %}
+          old_balance: >-
+            {% if is_number(previous_balance) %}
+              {{ previous_balance | float }}
+            {% elif timestamp <= 1798593296 %}
+              {{ 59.44 }}
+            {% else %}
+              {{ balance }}
+            {% endif %}
+      - variables:
+          spending_samples: >-
+            {% set recent = samples | selectattr('0', 'ge', timestamp - 604800) | list %}
+            {% if is_number(balance) and is_number(old_balance) and balance < old_balance %}
+              {% set expense = (old_balance - balance) | round(2) %}
+              {{ recent + [[timestamp, expense]] if expense > 0 else recent }}
+            {% else %}
+              {{ recent }}
+            {% endif %}
+      - variables:
+          spent_7d: "{{ spending_samples | map(attribute='1') | sum | round(2) }}"
+      - variables:
+          daily_rate: >-
+            {% if spent_7d > 0 %}
+              {{ spent_7d / 7 }}
+            {% elif is_number(previous_rate) and previous_rate | float > 0 %}
+              {{ previous_rate | float }}
+            {% else %}
+              {{ none }}
+            {% endif %}
+    sensor:
+      - name: "DeepSeek Days Remaining"
+        unique_id: deepseek_days_remaining
+        unit_of_measurement: "days"
+        icon: mdi:calendar-clock
+        state: >-
+          {{ (balance / daily_rate) | round(1)
+             if is_number(balance) and is_number(daily_rate) and daily_rate > 0
+             else none }}
+        attributes:
+          last_balance_usd: "{{ balance if is_number(balance) else old_balance }}"
+          spending_samples: "{{ spending_samples }}"
+          spent_7d_usd: "{{ spent_7d }}"
+          daily_cost_usd: "{{ daily_rate }}"
+
+  - triggers:
+      - trigger: state
+        entity_id: sensor.routerapi_balance
+        to: null
+      - trigger: time_pattern
+        minutes: 0
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+    actions:
+      - variables:
+          balance: "{{ states('sensor.routerapi_balance') | float(none) }}"
+          previous_samples: "{{ state_attr('sensor.routerapi_balance_delta_7d', 'samples') }}"
+          timestamp: "{{ as_timestamp(now()) | int }}"
+      - variables:
+          stored: "{{ previous_samples if previous_samples is iterable and previous_samples is not string else [] }}"
+      - variables:
+          samples: >-
+            {% set recent = stored | selectattr('0', 'ge', timestamp - 604800) | list %}
+            {% if is_number(balance) and (recent | count == 0 or timestamp - (recent | sort(attribute='0') | last | first) >= 3600) %}
+              {{ recent + [[timestamp, balance | float]] }}
+            {% else %}
+              {{ recent }}
+            {% endif %}
+      - variables:
+          first_sample: "{{ (samples | sort(attribute='0') | first) if samples | count > 0 else none }}"
+    sensor:
+      - name: "RouterAPI Balance Delta 7d"
+        unique_id: routerapi_balance_delta_7d
+        unit_of_measurement: "₽"
+        device_class: monetary
+        icon: mdi:delta
+        state: >-
+          {% if is_number(balance) and first_sample is not none %}
+            {{ (balance | float - first_sample | last | float) | round(2) }}
+          {% else %}
+            {{ none }}
+          {% endif %}
+        attributes:
+          start_balance: "{{ first_sample | last if first_sample is not none else none }}"
+          start_time: "{{ first_sample | first | timestamp_custom('%Y-%m-%d %H:%M:%S') if first_sample is not none else none }}"
+          window_days: "{{ ((timestamp - first_sample | first) / 86400) | round(2) if first_sample is not none else 0 }}"
+          samples: "{{ samples }}"

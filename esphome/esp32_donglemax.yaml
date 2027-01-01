@@ -1,0 +1,484 @@
+substitutions:
+  node_name: esp32-dongle-max
+  friendly_name: "ESP32 Dongle Max"
+  rx_pin: GPIO4
+
+esphome:
+  name: ${node_name}
+  friendly_name: ${friendly_name}
+  comment: "ESP32 Dongle Max"
+  area: "Hall Big"
+  on_boot:
+    - priority: 600
+      then:
+        - ble.disable:
+        - switch.turn_off: radio_bootloader
+        - delay: 100ms
+        - switch.turn_on: radio_reset
+        - delay: 100ms
+        - switch.turn_off: radio_reset
+        - light.turn_on:
+            id: status_rgb
+            brightness: 100%
+            red: 0%
+            green: 0%
+            blue: 100%
+            effect: "Blink 500ms"
+    # Initialize connection status after ESPHome components are ready.
+    - priority: -100
+      then:
+        - text_sensor.template.publish:
+            id: uart_tcp_connection_status
+            state: "Disconnected"
+        - script.execute: update_status_led
+# ESP32 hardware and framework configuration.
+esp32:
+  variant: esp32
+  flash_size: 16MB
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+
+psram:
+  mode: quad
+  speed: 80MHz
+
+esp32_ble:
+  enable_on_boot: False
+
+safe_mode:
+  disabled: False
+  num_attempts: 5
+  reboot_timeout: 15min
+
+wifi:
+  id: wifi_network
+  ssid: !secret wifi_ssid_iot
+  password: !secret wifi_pass
+  domain: !secret my_domain
+  reboot_timeout: 15min
+  min_auth_mode: WPA2
+  power_save_mode: LIGHT
+  on_connect:
+    - script.execute: update_status_led
+  on_disconnect:
+    - script.execute: update_status_led
+
+logger:
+  baud_rate: 0
+
+api:
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    allow_partition_access: true
+
+external_components:
+  - source: github://SONOFF-Technologies/esphome-stream-server
+network:
+  priority: # Order of preference for network interfaces when more than one is configured.
+    - ethernet # Prefer ethernet over Wi-Fi.
+    - wifi
+
+ethernet:
+  id: ethernet_network
+  type: IP101
+  mdc_pin: GPIO23
+  mdio_pin: GPIO18
+  clk:
+    pin: GPIO0
+    mode: CLK_EXT_IN
+  phy_addr: 1
+  power_pin:
+    number: GPIO5
+  on_connect:
+    then:
+      - script.execute: update_status_led
+  on_disconnect:
+    then:
+      - script.execute: update_status_led
+
+preferences:
+  flash_write_interval: 1s
+
+uart:
+  id: radio_uart
+  rx_pin: GPIO13
+  tx_pin: GPIO17
+  baud_rate: 115200
+
+stream_server:
+  - id: radio_stream_server
+    uart_id: radio_uart
+    port: 6638
+    buffer_size: 4096
+
+output:
+  - platform: ledc
+    id: status_led_red
+    pin: GPIO4
+    frequency: 5000Hz
+    channel: 0
+  - platform: ledc
+    id: status_led_green
+    pin: GPIO14
+    frequency: 5000Hz
+    channel: 2
+  - platform: ledc
+    id: status_led_blue
+    pin: GPIO2
+    frequency: 5000Hz
+    channel: 4
+# Status LED indications:
+# - Blinking blue: network disconnected
+# - Solid blue: network connected
+# - Blinking orange: temporary single-click indication
+light:
+  - platform: rgb
+    id: status_rgb
+    name: "LED"
+    icon: mdi:led-on
+    red: status_led_red
+    green: status_led_green
+    blue: status_led_blue
+    gamma_correct: 2.0
+    default_transition_length: 0s
+    flash_transition_length: 0s
+    restore_mode: ALWAYS_OFF
+    effects:
+      - pulse:
+          name: "Blink 500ms"
+          transition_length: 0s
+          update_interval: 500ms
+          min_brightness: 0%
+          max_brightness: 100%
+      - pulse:
+          name: "Breathing"
+          transition_length: 500ms
+          update_interval: 500ms
+          min_brightness: 0%
+          max_brightness: 100%
+globals:
+  - id: button_long_active
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: mg24_bootloader_active
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+event:
+  - platform: template
+    id: user_button_event
+    name: "Button"
+    icon: mdi:gesture-tap-button
+    event_types:
+      - "single click"
+      - "double click"
+      - "long press"
+      - "long release"
+
+binary_sensor:
+  - platform: status
+    name: "Status"
+
+  - platform: stream_server
+    stream_server: radio_stream_server
+    connected:
+      id: radio_tcp_connected
+      internal: true
+      on_press:
+        - text_sensor.template.publish:
+            id: uart_tcp_connection_status
+            state: "Connected"
+      on_release:
+        - text_sensor.template.publish:
+            id: uart_tcp_connection_status
+            state: "Disconnected"
+  # Physical user button.
+  #
+  # Actions:
+  # - Single click: emit an event
+  # - Double click: emit a double-click event
+  # - Long press (5 s): emit a long-press event
+  # - Release after long press: emit a long-release event
+  - platform: gpio
+    id: user_button
+    icon: mdi:gesture-tap-button
+    pin:
+      number: GPIO34
+      mode:
+        input: true
+      inverted: true
+    filters:
+      - delayed_on_off: 20ms
+    on_press:
+      then:
+        - lambda: |-
+            id(button_long_active) = false;
+        - script.execute: button_long_press_detector
+    on_release:
+      then:
+        - script.stop: button_long_press_detector
+        - if:
+            condition:
+              lambda: |-
+                return id(button_long_active);
+            then:
+              - event.trigger:
+                  id: user_button_event
+                  event_type: "long release"
+              - lambda: |-
+                  id(button_long_active) = false;
+    on_multi_click:
+      - timing:
+          - ON for 40ms to 800ms
+          - OFF for 40ms to 400ms
+          - ON for 40ms to 800ms
+          - OFF for at least 500ms
+        then:
+          - event.trigger:
+              id: user_button_event
+              event_type: "double click"
+      - timing:
+          - ON for 40ms to 800ms
+          - OFF for at least 500ms
+        then:
+          - event.trigger:
+              id: user_button_event
+              event_type: "single click"
+          - script.execute: single_click_indicator
+
+sensor:
+  - platform: uptime
+    name: "Uptime s"
+    id: uptime_sensor
+    update_interval: 60s
+    entity_category: diagnostic
+
+  - platform: wifi_signal
+    name: "WiFi RSSI"
+    update_interval: 60s
+    entity_category: diagnostic
+
+  - platform: internal_temperature
+    name: "ESP Internal Temperature"
+    device_class: "temperature"
+    state_class: "measurement"
+    accuracy_decimals: 1
+    update_interval: 60s    
+    entity_category: diagnostic
+
+
+text_sensor:
+  - platform: template
+    name: "Uptime"
+    lambda: |-
+        int seconds = round(id(uptime_sensor).get_raw_state());
+        int days = seconds / (24 * 3600);
+        seconds = seconds % (24 * 3600);
+        int hours = seconds / 3600;
+        seconds = seconds % 3600;
+        int minutes = seconds /  60;
+        seconds = seconds % 60;
+        return (
+          (days ? to_string(days) + "d " : "00d ") +
+          (hours ? to_string(hours) + "h " : "00h ") +
+          (minutes ? to_string(minutes) + "m " : "00m ") +
+          (to_string(seconds) + "s")
+        );
+    icon: mdi:clock-start
+    update_interval: 60s
+
+  - platform: wifi_info
+    ip_address:
+      name: "IP"
+    ssid:
+      name: "SSID"
+    bssid:
+      name: "BSSID"
+    mac_address:
+      name: "MAC"
+
+  - platform: ethernet_info
+    ip_address:
+      name: "Ethernet IP"
+
+  - platform: version
+    name: "ESPHome Version"
+    hide_timestamp: true
+
+  - platform: template
+    id: uart_tcp_connection_status
+    name: "UART over TCP"
+    icon: mdi:lan-connect
+    update_interval: never
+
+switch:
+  # Internal MG24 reset control.
+  - platform: gpio
+    id: radio_reset
+    restore_mode: ALWAYS_OFF
+    pin:
+      number: GPIO15
+      mode: OUTPUT
+      inverted: true
+  # Internal MG24 bootloader control.
+  - platform: gpio
+    id: radio_bootloader
+    restore_mode: ALWAYS_OFF
+    pin:
+      number: GPIO12
+      mode: OUTPUT
+      inverted: false
+  # User-facing control for entering or leaving the MG24 bootloader.
+  - platform: template
+    id: mg24_bootloader_switch
+    name: "MG24 bootloader mode"
+    icon: mdi:memory
+    lambda: |-
+      return id(mg24_bootloader_active);
+    turn_on_action:
+      - script.execute: enter_radio_bootloader
+    turn_off_action:
+      - script.execute: reset_radio_to_app
+button:
+  - platform: restart
+    name: "Restart"
+
+  - platform: template
+    id: radio_reset_button
+    name: "MG24 restart"
+    icon: mdi:restart
+    on_press:
+      - script.execute: reset_radio_to_app
+
+select:
+  - platform: template
+    id: radio_baud_rate
+    name: "MG24 baud rate"
+    icon: mdi:swap-horizontal
+    entity_category: config
+    options:
+      - "115200"
+      - "460800"
+      - "921600"
+    initial_option: "115200"
+    optimistic: true
+    restore_value: true
+    on_value:
+      - if:
+          condition:
+            lambda: |-
+              return !id(mg24_bootloader_active);
+          then:
+            - script.execute: apply_radio_app_baud_rate
+
+script:
+  - id: button_long_press_detector
+    mode: restart
+    then:
+      - delay: 5s
+      - if:
+          condition:
+            binary_sensor.is_on: user_button
+          then:
+            - lambda: |-
+                id(button_long_active) = true;
+            - event.trigger:
+                id: user_button_event
+                event_type: "long press"
+  - id: update_status_led
+    mode: restart
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return network::is_connected();
+          then:
+            - light.turn_on:
+                id: status_rgb
+                effect: none
+            - light.turn_on:
+                id: status_rgb
+                brightness: 100%
+                red: 0%
+                green: 0%
+                blue: 100%
+                transition_length: 0s
+          else:
+            - light.turn_on:
+                id: status_rgb
+                brightness: 100%
+                red: 0%
+                green: 0%
+                blue: 100%
+                effect: "Blink 500ms"
+  - id: single_click_indicator
+    mode: restart
+    then:
+      - light.turn_on:
+          id: status_rgb
+          brightness: 100%
+          red: 100%
+          green: 50%
+          blue: 0%
+          effect: "Blink 500ms"
+      - delay: 10s
+      - script.execute: update_status_led
+  - id: apply_radio_app_baud_rate
+    mode: restart
+    then:
+      - lambda: |-
+          const auto option = id(radio_baud_rate).current_option();
+          uint32_t baud_rate = 115200;
+          if (option == "460800")
+            baud_rate = 460800;
+          else if (option == "921600")
+            baud_rate = 921600;
+          if (id(radio_uart).get_baud_rate() != baud_rate) {
+            id(radio_uart).flush();
+            id(radio_uart).set_baud_rate(baud_rate);
+            id(radio_uart).load_settings();
+          }
+  # Enter the MG24 bootloader.
+  # Bootloader communication always uses 115200 baud without
+  # changing the saved application baud rate.
+  - id: enter_radio_bootloader
+    mode: restart
+    then:
+      - lambda: |-
+          id(mg24_bootloader_active) = true;
+          id(radio_uart).flush();
+          if (id(radio_uart).get_baud_rate() != 115200) {
+            id(radio_uart).set_baud_rate(115200);
+            id(radio_uart).load_settings();
+          }
+          id(mg24_bootloader_switch).publish_state(true);
+      - delay: 100ms
+      - switch.turn_on: radio_bootloader
+      - delay: 100ms
+      - switch.turn_on: radio_reset
+      - delay: 100ms
+      - switch.turn_off: radio_reset
+  # Reset the MG24 back into normal application mode and restore
+  # the configured application baud rate.
+  - id: reset_radio_to_app
+    mode: restart
+    then:
+      - switch.turn_off: radio_bootloader
+      - delay: 100ms
+      - switch.turn_on: radio_reset
+      - delay: 100ms
+      - switch.turn_off: radio_reset
+      - lambda: |-
+          id(mg24_bootloader_active) = false;
+          id(mg24_bootloader_switch).publish_state(false);
+      - script.execute: apply_radio_app_baud_rate
+
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: Europe/Moscow
