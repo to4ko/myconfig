@@ -760,7 +760,7 @@
 ![system health](images/system_health.jpg)
 ![esp stats](images/esp_stats.jpg)
 ![wifi devices](images/wifi_devices.jpg)
-![temperature detials](images/temperature_details.jpg)
+![temperature details](images/temperature_details.jpg)
 ![z switches](images/z_switches.jpg)
 ![z sensors](images/z_sensors.jpg)
 ![gw3 stats](images/gw3_stats.jpg)
